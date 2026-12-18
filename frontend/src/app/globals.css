@@ -3,22 +3,31 @@
 @tailwind utilities;
 
 :root {
-  --background: #f1f5f9;
-  --foreground: #0f172a;
+  --background: #f0f3f8;
+  --foreground: #172b4d;
   --surface: #ffffff;
-  --accent: #0f766e;
-  --accent-muted: #ccfbf1;
+  --muted: #64748b;
+  --border: #dce3ec;
+  --primary: #284b80;
+  --primary-hover: #1e3a63;
+  --selected: #e8eff9;
+  --positive: #087f5b;
+  --negative: #b42318;
 }
 
 body {
   color: var(--foreground);
-  background:
-    radial-gradient(ellipse 80% 50% at 10% -10%, #ccfbf1 0%, transparent 55%),
-    radial-gradient(ellipse 60% 40% at 100% 0%, #e2e8f0 0%, transparent 50%),
-    var(--background);
+  background: var(--background);
   min-height: 100vh;
 }
 
 * {
   box-sizing: border-box;
+}
+
+.select-chevron {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' stroke='%2364748B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px 12px;
 }
