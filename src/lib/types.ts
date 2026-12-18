@@ -117,6 +117,12 @@ export const PAID_BY_OPTIONS: { value: PaidBy; label: string }[] = [
   { value: "client", label: "Client" },
 ];
 
+export const IMMIGRATION_PAYER_OPTIONS: { value: PaidBy; label: string }[] = [
+  { value: "employee", label: "Employee" },
+  { value: "employer", label: "Employer" },
+  { value: "client", label: "Client" },
+];
+
 export const FREQUENCY_OPTIONS: { value: Frequency; label: string }[] = [
   { value: "monthly", label: "Monthly" },
   { value: "annual", label: "Annual" },
@@ -128,11 +134,17 @@ export interface HealthBenefitInput {
   paid_by: PaidBy;
 }
 
+export interface PayerAllocation {
+  payer: PaidBy;
+  percentage: number;
+}
+
 export interface ImmigrationExpenseInput {
   amount: number;
   frequency: Frequency;
   amortize_over_months?: number;
   paid_by: PaidBy;
+  allocations?: PayerAllocation[];
   label?: string;
 }
 
@@ -290,6 +302,8 @@ export interface TimedExpenseForm {
   frequency: Frequency;
   amortize_over_months: number;
   paid_by: PaidBy;
+  payers: PaidBy[];
+  payer_percentages: Record<PaidBy, number>;
 }
 
 export interface AdditionalH4Form extends TimedExpenseForm {
@@ -354,15 +368,24 @@ export interface CalculatorFormValues {
   additional_expenses: AdditionalExpenseForm[];
 }
 
+const EMPTY_PAYER_PERCENTAGES: Record<PaidBy, number> = {
+  employer: 0,
+  employee: 0,
+  client: 0,
+};
+
 function emptyTimedExpense(
   partial: Partial<TimedExpenseForm> = {},
 ): TimedExpenseForm {
+  const paidBy = partial.paid_by ?? "employer";
   return {
     amount: 0,
     frequency: "one_time",
     amortize_over_months: 0,
-    paid_by: "employer",
+    payer_percentages: { ...EMPTY_PAYER_PERCENTAGES },
     ...partial,
+    paid_by: paidBy,
+    payers: partial.payers?.length ? partial.payers : [paidBy],
   };
 }
 
@@ -447,13 +470,16 @@ function pickRandom<T>(items: readonly T[]): T {
 function randomTimedExpense(
   partial: Partial<TimedExpenseForm> = {},
 ): TimedExpenseForm {
-  return {
+  const paidBy =
+    partial.paid_by ?? pickRandom(["employer", "employee", "client"] as const);
+  return emptyTimedExpense({
     amount: randomInRange(0, 3000, 0),
     frequency: pickRandom(["monthly", "annual", "one_time"]),
     amortize_over_months: pickRandom([0, 12, 24, 36]),
-    paid_by: pickRandom(["employer", "employee", "client"] as const),
     ...partial,
-  };
+    paid_by: paidBy,
+    payers: partial.payers?.length ? partial.payers : [paidBy],
+  });
 }
 
 /** Populate the calculator with plausible random demo inputs. */
@@ -594,6 +620,50 @@ function toImmigrationPayload(
   return immigration;
 }
 
+export function payerAllocationMessage(
+  item: Pick<TimedExpenseForm, "payers" | "payer_percentages">,
+): string | null {
+  const payers = item.payers ?? [];
+  if (payers.length === 0) return "Select at least one payer.";
+  if (payers.length === 1) return null;
+  const percentages = payers.map((payer) =>
+    finiteNumber(item.payer_percentages?.[payer]),
+  );
+  if (percentages.some((value) => value <= 0 || value > 100)) {
+    return "Enter a percentage greater than 0 and no more than 100 for each selected payer.";
+  }
+  const total = percentages.reduce((sum, value) => sum + value, 0);
+  if (Math.abs(total - 100) > 0.01) {
+    return "Payment allocation must total 100%.";
+  }
+  return null;
+}
+
+export function immigrationAllocationError(
+  values: CalculatorFormValues,
+): string | null {
+  const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
+  const items: TimedExpenseForm[] = applicable.fields.map(
+    (key) => values.immigration[key],
+  );
+  if (
+    applicable.premiumField &&
+    values.h1_transfer_premium_enabled === "yes"
+  ) {
+    items.push(values.immigration[applicable.premiumField]);
+  }
+  if (applicable.additionalH4s) {
+    const listKey = applicable.additionalH4Key ?? "additional_h4s";
+    items.push(...values.immigration[listKey]);
+  }
+  for (const item of items) {
+    if (finiteNumber(item.amount) <= 0) continue;
+    const message = payerAllocationMessage(item);
+    if (message) return message;
+  }
+  return null;
+}
+
 function toImmigrationExpense(
   item: TimedExpenseForm,
   label?: string,
@@ -601,13 +671,22 @@ function toImmigrationExpense(
   const amount = finiteNumber(item.amount);
   if (amount <= 0) return null;
   const months = Math.round(finiteNumber(item.amortize_over_months));
+  const payers = item.payers?.length ? item.payers : [item.paid_by];
   return {
     amount,
     frequency: item.frequency,
     ...(item.frequency === "one_time" && months > 0
       ? { amortize_over_months: months }
       : {}),
-    paid_by: item.paid_by,
+    paid_by: payers[0] ?? item.paid_by,
+    ...(payers.length > 1
+      ? {
+          allocations: payers.map((payer) => ({
+            payer,
+            percentage: finiteNumber(item.payer_percentages?.[payer]),
+          })),
+        }
+      : {}),
     ...(label ? { label } : {}),
   };
 }

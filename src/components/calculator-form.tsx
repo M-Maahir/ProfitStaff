@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useFieldArray, useForm, type UseFormRegister } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
@@ -17,13 +17,17 @@ import {
   FREQUENCY_OPTIONS,
   IMMIGRATION_FIELD_LABELS,
   IMMIGRATION_FIELDS_BY_VISA,
+  IMMIGRATION_PAYER_OPTIONS,
   PAID_BY_OPTIONS,
   SUPPORTED_CURRENCIES,
   VISA_OPTIONS,
   createDefaultFormValues,
+  payerAllocationMessage,
   randomFormValues,
   type CalculatorFormValues,
   type Frequency,
+  type PaidBy,
+  type TimedExpenseForm,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -44,13 +48,15 @@ function Field({
   label,
   children,
   hint,
+  className,
 }: {
   label: string;
   children: React.ReactNode;
   hint?: string;
+  className?: string;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className={cn("space-y-1.5", className)}>
       <Label>{label}</Label>
       {children}
       {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
@@ -71,6 +77,292 @@ function PaidByField({
         </option>
       ))}
     </select>
+  );
+}
+
+function payerLabel(payer: PaidBy): string {
+  return IMMIGRATION_PAYER_OPTIONS.find((option) => option.value === payer)?.label ?? payer;
+}
+
+function formatMoney(value: number): string {
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+function formatPercent(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+function percentCents(value: number): number {
+  return Math.round(value * 100);
+}
+
+/** Accept an in-progress percentage. Empty and a trailing dot are allowed. */
+function allocationTextAllowed(next: string, maxPercent: number): boolean {
+  if (next === "" || next === ".") return true;
+  if (!/^\d*\.?\d{0,2}$/.test(next)) return false;
+  if (/^0\d/.test(next)) return false;
+  const parsed = Number(next);
+  if (!Number.isFinite(parsed) || parsed < 0) return false;
+  const cents = percentCents(parsed);
+  return cents <= 10000 && cents <= percentCents(maxPercent);
+}
+
+function canonicalPercent(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  if (!Number.isFinite(rounded) || rounded <= 0) return "";
+  return String(rounded);
+}
+
+function AllocationPercentInput({
+  label,
+  value,
+  maxPercent,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  maxPercent: number;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState(() => canonicalPercent(value));
+  const focused = useRef(false);
+  const maxRef = useRef(maxPercent);
+  maxRef.current = maxPercent;
+
+  useEffect(() => {
+    if (focused.current) return;
+    setText(canonicalPercent(value));
+  }, [value]);
+
+  function commit(next: string) {
+    setText(next);
+    if (next === "" || next === ".") {
+      onChange(0);
+      return;
+    }
+    onChange(Number(next));
+  }
+
+  function editedText(
+    input: HTMLInputElement,
+    insert: string,
+    inputType: string,
+  ): string {
+    const start = input.selectionStart ?? text.length;
+    const end = input.selectionEnd ?? text.length;
+    if (inputType.startsWith("delete")) {
+      if (start !== end) return text.slice(0, start) + text.slice(end);
+      if (inputType === "deleteContentForward") {
+        return text.slice(0, start) + text.slice(Math.min(text.length, end + 1));
+      }
+      return text.slice(0, Math.max(0, start - 1)) + text.slice(end);
+    }
+    return text.slice(0, start) + insert + text.slice(end);
+  }
+
+  return (
+    <div className="relative">
+      <Input
+        type="text"
+        inputMode="decimal"
+        aria-label={`${label} percentage`}
+        className="h-8 pr-6 text-right"
+        value={text}
+        onFocus={() => {
+          focused.current = true;
+        }}
+        onBlur={() => {
+          focused.current = false;
+          if (!allocationTextAllowed(text, maxRef.current) || text === "" || text === ".") {
+            onChange(0);
+            setText("");
+            return;
+          }
+          const parsed = Number(text);
+          onChange(parsed);
+          setText(canonicalPercent(parsed));
+        }}
+        onBeforeInput={(event) => {
+          const inputType = event.nativeEvent.inputType ?? "";
+          if (inputType === "historyUndo" || inputType === "historyRedo") return;
+          const data = event.data ?? event.nativeEvent.data;
+          if (!inputType.startsWith("delete") && data == null) return;
+          const insert = inputType.startsWith("delete") ? "" : (data ?? "");
+          const next = editedText(event.currentTarget, insert, inputType);
+          if (!allocationTextAllowed(next, maxRef.current)) event.preventDefault();
+        }}
+        onPaste={(event) => {
+          const input = event.currentTarget;
+          const start = input.selectionStart ?? text.length;
+          const end = input.selectionEnd ?? text.length;
+          const next =
+            text.slice(0, start) +
+            event.clipboardData.getData("text") +
+            text.slice(end);
+          if (!allocationTextAllowed(next, maxRef.current)) event.preventDefault();
+        }}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (!allocationTextAllowed(next, maxRef.current)) {
+            const input = event.currentTarget;
+            const end = input.selectionEnd ?? text.length;
+            const added = next.length - text.length;
+            const pos = Math.max(0, Math.min(text.length, end - Math.max(added, 0)));
+            input.value = text;
+            input.setSelectionRange(pos, pos);
+            return;
+          }
+          commit(next);
+        }}
+      />
+      <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-slate-500">
+        %
+      </span>
+    </div>
+  );
+}
+
+function ImmigrationPayerField({
+  expense,
+  onPayersChange,
+}: {
+  expense: TimedExpenseForm | undefined;
+  onPayersChange: (payers: PaidBy[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const payers = expense?.payers?.length
+    ? IMMIGRATION_PAYER_OPTIONS.map((option) => option.value).filter((payer) =>
+        expense.payers.includes(payer),
+      )
+    : expense?.paid_by
+      ? [expense.paid_by]
+      : [];
+  useEffect(() => {
+    if (!open) return;
+    function closeOnOutside(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", closeOnOutside);
+    return () => document.removeEventListener("mousedown", closeOnOutside);
+  }, [open]);
+
+  function toggle(payer: PaidBy) {
+    const next = IMMIGRATION_PAYER_OPTIONS.map((option) => option.value).filter(
+      (option) =>
+        option === payer ? !payers.includes(option) : payers.includes(option),
+    );
+    onPayersChange(next);
+  }
+
+  return (
+    <div className="space-y-2">
+      <div ref={rootRef} className="relative">
+        <button
+          type="button"
+          className={cn(selectClass, "items-center justify-between text-left")}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <span className="truncate">
+            {payers.length > 0 ? payers.map(payerLabel).join(", ") : "Select payers"}
+          </span>
+          <span aria-hidden className="ml-2 text-xs text-slate-500">
+            ▾
+          </span>
+        </button>
+        {open ? (
+          <div
+            id={listId}
+            role="listbox"
+            aria-multiselectable="true"
+            className="absolute z-20 mt-1 w-full rounded-md border border-slate-300 bg-white p-1 shadow-sm"
+          >
+            {IMMIGRATION_PAYER_OPTIONS.map((option) => {
+              const checked = payers.includes(option.value);
+              return (
+                <label
+                  key={option.value}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-slate-800 hover:bg-slate-50"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-teal-700"
+                    checked={checked}
+                    onChange={() => toggle(option.value)}
+                  />
+                  {option.label}
+                </label>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+      {payers.length === 0 ? (
+        <p className="text-xs text-rose-700">Select at least one payer.</p>
+      ) : null}
+    </div>
+  );
+}
+
+function PaymentDistribution({
+  expense,
+  onPercentageChange,
+}: {
+  expense: TimedExpenseForm | undefined;
+  onPercentageChange: (payer: PaidBy, percentage: number) => void;
+}) {
+  const payers = expense?.payers?.length
+    ? IMMIGRATION_PAYER_OPTIONS.map((option) => option.value).filter((payer) =>
+        expense.payers.includes(payer),
+      )
+    : [];
+  if (payers.length < 2) return null;
+  const percentages = expense?.payer_percentages ?? {
+    employer: 0,
+    employee: 0,
+    client: 0,
+  };
+  const amount = Number.isFinite(expense?.amount) ? expense!.amount : 0;
+  const message = payerAllocationMessage({ payers, payer_percentages: percentages });
+  const total = payers.reduce(
+    (sum, payer) => sum + (Number.isFinite(percentages[payer]) ? percentages[payer] : 0),
+    0,
+  );
+
+  return (
+    <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-2">
+      <p className="text-xs font-medium text-slate-600">Payment distribution</p>
+      {payers.map((payer) => {
+        const percentage = percentages[payer] ?? 0;
+        const dollars = amount > 0 && percentage > 0 ? (amount * percentage) / 100 : 0;
+        return (
+          <div
+            key={payer}
+            className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.75rem] items-center gap-2"
+          >
+            <span className="truncate text-sm text-slate-700">{payerLabel(payer)}</span>
+            <AllocationPercentInput
+              label={payerLabel(payer)}
+              value={percentage}
+              maxPercent={Math.max(0, 100 - (total - percentage))}
+              onChange={(value) => onPercentageChange(payer, value)}
+            />
+            <span className="text-right text-sm tabular-nums text-slate-800">
+              {formatMoney(dollars)}
+            </span>
+          </div>
+        );
+      })}
+      <p className={cn("text-xs", message ? "text-rose-700" : "text-slate-600")}>
+        Total allocation: {formatPercent(total)}%
+      </p>
+      {message ? <p className="text-xs text-rose-700">{message}</p> : null}
+    </div>
   );
 }
 
@@ -146,6 +438,22 @@ export function CalculatorForm({
     reset(values);
     onSubmit(values, { ignoreTargetMargin: true });
   };
+
+  const allocationFor = (
+    field: keyof Omit<
+      CalculatorFormValues["immigration"],
+      "additional_h4s" | "h1_transfer_additional_h4s"
+    >,
+  ): ImmigrationAllocation => ({
+    expense: immigration?.[field],
+    onPayersChange: (payers) => {
+      setValue(`immigration.${field}.payers`, payers);
+      if (payers[0]) setValue(`immigration.${field}.paid_by`, payers[0]);
+    },
+    onPercentageChange: (payer, percentage) => {
+      setValue(`immigration.${field}.payer_percentages.${payer}`, percentage);
+    },
+  });
 
   return (
     <form onSubmit={handleSubmit((values) => onSubmit(values))} className="space-y-4">
@@ -295,7 +603,7 @@ export function CalculatorForm({
                     `immigration.${key}.amortize_over_months`,
                     { valueAsNumber: true },
                   )}
-                  paidByRegistration={register(`immigration.${key}.paid_by`)}
+                  allocation={allocationFor(key)}
                 />
                 {premiumField && key === "h1_transfer_attorney" ? (
                   <>
@@ -323,9 +631,7 @@ export function CalculatorForm({
                           `immigration.${premiumField}.amortize_over_months`,
                           { valueAsNumber: true },
                         )}
-                        paidByRegistration={register(
-                          `immigration.${premiumField}.paid_by`,
-                        )}
+                        allocation={allocationFor(premiumField)}
                       />
                     ) : null}
                   </>
@@ -357,6 +663,8 @@ export function CalculatorForm({
                     frequency: "one_time",
                     amortize_over_months: 0,
                     paid_by: "employee",
+                    payers: ["employee"],
+                    payer_percentages: { employer: 0, employee: 0, client: 0 },
                   })
                 }
               >
@@ -405,9 +713,27 @@ export function CalculatorForm({
                       `immigration.${dependentH4Key}.${index}.amortize_over_months`,
                       { valueAsNumber: true },
                     )}
-                    paidByRegistration={register(
-                      `immigration.${dependentH4Key}.${index}.paid_by`,
-                    )}
+                    allocation={{
+                      expense: immigration?.[dependentH4Key]?.[index],
+                      onPayersChange: (payers) => {
+                        setValue(
+                          `immigration.${dependentH4Key}.${index}.payers`,
+                          payers,
+                        );
+                        if (payers[0]) {
+                          setValue(
+                            `immigration.${dependentH4Key}.${index}.paid_by`,
+                            payers[0],
+                          );
+                        }
+                      },
+                      onPercentageChange: (payer, percentage) => {
+                        setValue(
+                          `immigration.${dependentH4Key}.${index}.payer_percentages.${payer}`,
+                          percentage,
+                        );
+                      },
+                    }}
                   />
                 </div>
               );
@@ -590,6 +916,8 @@ export function CalculatorForm({
                 frequency: "monthly",
                 amortize_over_months: 0,
                 paid_by: "employer",
+                payers: ["employer"],
+                payer_percentages: { employer: 0, employee: 0, client: 0 },
               })
             }
           >
@@ -662,13 +990,15 @@ function ImmigrationBlock({
   frequencyRegistration,
   amortizeRegistration,
   paidByRegistration,
+  allocation,
 }: {
   label: string;
   frequency: Frequency | undefined;
   amountRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   amortizeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
-  paidByRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  paidByRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  allocation?: ImmigrationAllocation;
 }) {
   return (
     <div className="space-y-3 rounded-lg border border-slate-200 p-3">
@@ -679,9 +1009,16 @@ function ImmigrationBlock({
         frequencyRegistration={frequencyRegistration}
         amortizeRegistration={amortizeRegistration}
         paidByRegistration={paidByRegistration}
+        allocation={allocation}
       />
     </div>
   );
+}
+
+interface ImmigrationAllocation {
+  expense: TimedExpenseForm | undefined;
+  onPayersChange: (payers: PaidBy[]) => void;
+  onPercentageChange: (payer: PaidBy, percentage: number) => void;
 }
 
 function ImmigrationFields({
@@ -690,12 +1027,14 @@ function ImmigrationFields({
   frequencyRegistration,
   amortizeRegistration,
   paidByRegistration,
+  allocation,
 }: {
   frequency: Frequency | undefined;
   amountRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   amortizeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
-  paidByRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  paidByRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  allocation?: ImmigrationAllocation;
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -703,8 +1042,21 @@ function ImmigrationFields({
         <Input type="number" step="0.01" min="0" {...amountRegistration} />
       </Field>
       <Field label="Paid by">
-        <PaidByField registration={paidByRegistration} />
+        {allocation ? (
+          <ImmigrationPayerField
+            expense={allocation.expense}
+            onPayersChange={allocation.onPayersChange}
+          />
+        ) : paidByRegistration ? (
+          <PaidByField registration={paidByRegistration} />
+        ) : null}
       </Field>
+      {allocation ? (
+        <PaymentDistribution
+          expense={allocation.expense}
+          onPercentageChange={allocation.onPercentageChange}
+        />
+      ) : null}
       <Field label="Frequency">
         <FrequencyField registration={frequencyRegistration} />
       </Field>

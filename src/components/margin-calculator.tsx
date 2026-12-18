@@ -6,6 +6,7 @@ import { CalculatorForm } from "@/components/calculator-form";
 import { ResultsPanel } from "@/components/results-panel";
 import { calculateMargin } from "@/lib/api";
 import {
+  immigrationAllocationError,
   toApiRequest,
   type CalculatorFormValues,
   type MarginCalculateResponse,
@@ -63,6 +64,12 @@ export function MarginCalculator() {
 
   const handleSubmit = useCallback(
     async (values: CalculatorFormValues, options?: SubmitOptions) => {
+      const allocationError = immigrationAllocationError(values);
+      if (allocationError) {
+        setMarginNotice(null);
+        setError(allocationError);
+        return;
+      }
       const target = options?.ignoreTargetMargin ? null : targetMarginRef.current;
       if (target === "invalid") {
         setMarginNotice(null);
