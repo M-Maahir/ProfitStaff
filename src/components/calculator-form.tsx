@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useFieldArray, useForm, type UseFormRegister } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
@@ -39,10 +40,11 @@ interface CalculatorFormProps {
   loading: boolean;
   solvedBillRate: { rate: number; nonce: number } | null;
   onRegisterApply?: (apply: () => void) => void;
+  actionsContainer?: HTMLElement | null;
 }
 
 const selectClass =
-  "flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600";
+  "select-chevron flex h-10 w-full appearance-none items-center rounded-md border border-line bg-surface pl-3 pr-10 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 
 function Field({
   label,
@@ -59,7 +61,7 @@ function Field({
     <div className={cn("space-y-1.5", className)}>
       <Label>{label}</Label>
       {children}
-      {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
+      {hint ? <p className="text-xs text-muted">{hint}</p> : null}
     </div>
   );
 }
@@ -167,7 +169,7 @@ function AllocationPercentInput({
         type="text"
         inputMode="decimal"
         aria-label={`${label} percentage`}
-        className="h-8 pr-6 text-right"
+              className="h-10 pr-6 text-right tabular-nums"
         value={text}
         onFocus={() => {
           focused.current = true;
@@ -216,7 +218,7 @@ function AllocationPercentInput({
           commit(next);
         }}
       />
-      <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-slate-500">
+      <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-muted">
         %
       </span>
     </div>
@@ -262,17 +264,14 @@ function ImmigrationPayerField({
       <div ref={rootRef} className="relative">
         <button
           type="button"
-          className={cn(selectClass, "items-center justify-between text-left")}
+          className={cn(selectClass, "text-left")}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={listId}
           onClick={() => setOpen((current) => !current)}
         >
           <span className="truncate">
-            {payers.length > 0 ? payers.map(payerLabel).join(", ") : "Select payers"}
-          </span>
-          <span aria-hidden className="ml-2 text-xs text-slate-500">
-            ▾
+            {payers.length > 0 ? payers.map(payerLabel).join(", ") : "Select Payers"}
           </span>
         </button>
         {open ? (
@@ -280,18 +279,18 @@ function ImmigrationPayerField({
             id={listId}
             role="listbox"
             aria-multiselectable="true"
-            className="absolute z-20 mt-1 w-full rounded-md border border-slate-300 bg-white p-1 shadow-sm"
+            className="absolute z-20 mt-1 w-full rounded-md border border-line bg-surface p-1 shadow-sm"
           >
             {IMMIGRATION_PAYER_OPTIONS.map((option) => {
               const checked = payers.includes(option.value);
               return (
                 <label
                   key={option.value}
-                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-slate-800 hover:bg-slate-50"
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-foreground hover:bg-selected"
                 >
                   <input
                     type="checkbox"
-                    className="h-4 w-4 accent-teal-700"
+                    className="h-4 w-4 accent-primary"
                     checked={checked}
                     onChange={() => toggle(option.value)}
                   />
@@ -303,7 +302,7 @@ function ImmigrationPayerField({
         ) : null}
       </div>
       {payers.length === 0 ? (
-        <p className="text-xs text-rose-700">Select at least one payer.</p>
+        <p className="text-xs text-negative">Select at least one payer.</p>
       ) : null}
     </div>
   );
@@ -335,8 +334,8 @@ function PaymentDistribution({
   );
 
   return (
-    <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-2">
-      <p className="text-xs font-medium text-slate-600">Payment distribution</p>
+    <div className="space-y-2 rounded-md border border-line px-3 py-2 sm:col-span-2">
+      <p className="text-xs font-medium text-muted">Payment Distribution</p>
       {payers.map((payer) => {
         const percentage = percentages[payer] ?? 0;
         const dollars = amount > 0 && percentage > 0 ? (amount * percentage) / 100 : 0;
@@ -345,23 +344,23 @@ function PaymentDistribution({
             key={payer}
             className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.75rem] items-center gap-2"
           >
-            <span className="truncate text-sm text-slate-700">{payerLabel(payer)}</span>
+            <span className="truncate text-sm text-foreground">{payerLabel(payer)}</span>
             <AllocationPercentInput
               label={payerLabel(payer)}
               value={percentage}
               maxPercent={Math.max(0, 100 - (total - percentage))}
               onChange={(value) => onPercentageChange(payer, value)}
             />
-            <span className="text-right text-sm tabular-nums text-slate-800">
+            <span className="text-right text-sm tabular-nums text-foreground">
               {formatMoney(dollars)}
             </span>
           </div>
         );
       })}
-      <p className={cn("text-xs", message ? "text-rose-700" : "text-slate-600")}>
-        Total allocation: {formatPercent(total)}%
+      <p className={cn("text-xs", message ? "text-negative" : "text-muted")}>
+        Total Allocation: {formatPercent(total)}%
       </p>
-      {message ? <p className="text-xs text-rose-700">{message}</p> : null}
+      {message ? <p className="text-xs text-negative">{message}</p> : null}
     </div>
   );
 }
@@ -387,6 +386,7 @@ export function CalculatorForm({
   loading,
   solvedBillRate,
   onRegisterApply,
+  actionsContainer,
 }: CalculatorFormProps) {
   const { register, handleSubmit, watch, setValue, reset, control } =
     useForm<CalculatorFormValues>({
@@ -456,7 +456,11 @@ export function CalculatorForm({
   });
 
   return (
-    <form onSubmit={handleSubmit((values) => onSubmit(values))} className="space-y-4">
+    <form
+      id="margin-form"
+      onSubmit={handleSubmit((values) => onSubmit(values))}
+      className="min-w-0 space-y-4"
+    >
       <Card>
         <CardHeader>
           <CardTitle>Compensation & billing</CardTitle>
@@ -465,17 +469,22 @@ export function CalculatorForm({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex gap-2">
+          <div
+            className="grid h-10 grid-cols-2 overflow-hidden rounded-md border border-line bg-surface"
+            role="group"
+            aria-label="Pay Type"
+          >
             {(["hourly", "salaried"] as const).map((type) => (
               <button
                 key={type}
                 type="button"
+                aria-pressed={payType === type}
                 onClick={() => setValue("pay_type", type)}
                 className={cn(
-                  "flex-1 rounded-md border px-3 py-2 text-sm font-medium capitalize transition-colors",
+                  "h-10 px-3 text-sm font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
                   payType === type
-                    ? "border-teal-700 bg-teal-700 text-white"
-                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+                    ? "bg-primary text-white"
+                    : "bg-surface text-foreground hover:bg-background",
                 )}
               >
                 {type}
@@ -484,7 +493,7 @@ export function CalculatorForm({
           </div>
 
           {payType === "salaried" ? (
-            <Field label="Annual salary ($)">
+            <Field label="Annual Salary ($)">
               <Input
                 type="number"
                 step="0.01"
@@ -494,7 +503,7 @@ export function CalculatorForm({
             </Field>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Hourly pay rate ($/hr)">
+              <Field label="Hourly Pay Rate ($/hr)">
                 <Input
                   type="number"
                   step="0.01"
@@ -502,7 +511,7 @@ export function CalculatorForm({
                   {...register("hourly_pay_rate", { valueAsNumber: true })}
                 />
               </Field>
-              <Field label="Monthly paid hours">
+              <Field label="Monthly Paid Hours">
                 <Input
                   type="number"
                   step="0.01"
@@ -514,7 +523,7 @@ export function CalculatorForm({
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Client billing rate ($/hr)">
+            <Field label="Client Billing Rate ($/hr)">
               <Input
                 type="number"
                 step="0.01"
@@ -522,7 +531,7 @@ export function CalculatorForm({
                 {...register("bill_rate", { valueAsNumber: true })}
               />
             </Field>
-            <Field label="Monthly billable hours">
+            <Field label="Monthly Billable Hours">
               <Input
                 type="number"
                 step="0.01"
@@ -533,7 +542,7 @@ export function CalculatorForm({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Net term (days)">
+            <Field label="Net Term (Days)">
               <Input
                 type="number"
                 step="1"
@@ -541,7 +550,7 @@ export function CalculatorForm({
                 {...register("net_term_days", { valueAsNumber: true })}
               />
             </Field>
-            <Field label="Annual interest rate (%)">
+            <Field label="Annual Interest Rate (%)">
               <Input
                 type="number"
                 step="0.01"
@@ -551,7 +560,7 @@ export function CalculatorForm({
             </Field>
           </div>
 
-          <Field label="Visa / employment classification">
+          <Field label="Visa / Employment Classification">
             <select className={selectClass} {...register("visa_type")}>
               {VISA_OPTIONS.map((visa) => (
                 <option key={visa} value={visa}>
@@ -586,12 +595,12 @@ export function CalculatorForm({
             apply the full amount this month. Only the employer share hits margin.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-2">
           {applicableImmigration.fields.map((key) => {
             const frequency = immigration?.[key]?.frequency;
             const premiumField = applicableImmigration.premiumField;
             return (
-              <div key={key} className="space-y-4">
+              <div key={key} className="space-y-2">
                 <ImmigrationBlock
                   label={IMMIGRATION_FIELD_LABELS[key]}
                   frequency={frequency}
@@ -607,7 +616,7 @@ export function CalculatorForm({
                 />
                 {premiumField && key === "h1_transfer_attorney" ? (
                   <>
-                    <Field label="Premium processing">
+                    <Field label="Premium Processing">
                       <select
                         className={selectClass}
                         {...register("h1_transfer_premium_enabled")}
@@ -641,7 +650,7 @@ export function CalculatorForm({
           })}
 
           {applicableImmigration.fields.length === 0 ? (
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-muted">
               No immigration expenses apply to this classification.
             </p>
           ) : null}
@@ -649,8 +658,8 @@ export function CalculatorForm({
           {applicableImmigration.additionalH4s ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-slate-800">
-                Additional H-4 dependents
+              <p className="text-sm font-medium text-foreground">
+                Additional H-4 Dependents
               </p>
               <Button
                 type="button"
@@ -672,22 +681,22 @@ export function CalculatorForm({
               </Button>
             </div>
             {dependentH4s.fields.length === 0 ? (
-              <p className="text-xs text-slate-500">No extra H-4 filings.</p>
+              <p className="text-xs text-muted">No extra H-4 filings.</p>
             ) : null}
             {dependentH4s.fields.map((field, index) => {
               const frequency = immigration?.[dependentH4Key]?.[index]?.frequency;
               return (
                 <div
                   key={field.id}
-                  className="space-y-3 rounded-lg border border-slate-200 p-3"
+                  className="space-y-3 rounded-lg border border-line p-3"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <p className="text-sm font-medium text-slate-800">
+                    <p className="text-sm font-medium text-foreground">
                       Dependent {index + 1}
                     </p>
                     <Button
                       type="button"
-                      variant="ghost"
+                      variant="danger"
                       size="sm"
                       onClick={() => dependentH4s.remove(index)}
                     >
@@ -752,7 +761,7 @@ export function CalculatorForm({
         </CardHeader>
         <CardContent>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Monthly insurance ($)">
+            <Field label="Monthly Insurance ($)">
               <Input
                 type="number"
                 step="0.01"
@@ -760,7 +769,7 @@ export function CalculatorForm({
                 {...register("monthly_insurance", { valueAsNumber: true })}
               />
             </Field>
-            <Field label="Workers comp ($/hr)">
+            <Field label="Workers Comp ($/hr)">
               <Input
                 type="number"
                 step="0.01"
@@ -792,7 +801,7 @@ export function CalculatorForm({
                 {...register("admin_per_hour", { valueAsNumber: true })}
               />
             </Field>
-            <Field label="Visa expense ($/hr)">
+            <Field label="Visa Expense ($/hr)">
               <Input
                 type="number"
                 step="0.01"
@@ -830,7 +839,7 @@ export function CalculatorForm({
                   })}
                 />
               </Field>
-              <Field label="Paid by">
+              <Field label="Paid By">
                 <PaidByField registration={register(`health.${key}.paid_by`)} />
               </Field>
             </div>
@@ -848,22 +857,22 @@ export function CalculatorForm({
         </CardHeader>
         <CardContent className="space-y-3">
           {additionalExpenses.fields.length === 0 ? (
-            <p className="text-sm text-slate-500">No extra expenses.</p>
+            <p className="text-sm text-muted">No extra expenses.</p>
           ) : null}
           {additionalExpenses.fields.map((field, index) => {
             const frequency = extraExpenses?.[index]?.frequency;
             return (
               <div
                 key={field.id}
-                className="space-y-3 rounded-lg border border-slate-200 p-3"
+                className="space-y-3 rounded-lg border border-line p-3"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-medium text-slate-800">
+                  <p className="text-sm font-medium text-foreground">
                     Expense {index + 1}
                   </p>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="danger"
                     size="sm"
                     onClick={() => additionalExpenses.remove(index)}
                   >
@@ -921,7 +930,7 @@ export function CalculatorForm({
               })
             }
           >
-            Add expense
+            Add Expense
           </Button>
         </CardContent>
       </Card>
@@ -963,22 +972,30 @@ export function CalculatorForm({
           </div>
         </CardContent>
       </Card>
-
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full sm:w-auto"
-          size="lg"
-          disabled={loading}
-          onClick={fillRandomly}
-        >
-          Fill randomly
-        </Button>
-        <Button type="submit" className="w-full flex-1" size="lg" disabled={loading}>
-          {loading ? "Calculating…" : "Calculate margin"}
-        </Button>
-      </div>
+      {actionsContainer
+        ? createPortal(
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-10 w-[145px] shrink-0 border-primary bg-surface text-primary hover:bg-selected"
+                disabled={loading}
+                onClick={fillRandomly}
+              >
+                Fill Randomly
+              </Button>
+              <Button
+                type="submit"
+                form="margin-form"
+                className="h-10 w-[180px] shrink-0"
+                disabled={loading}
+              >
+                {loading ? "Calculating…" : "Calculate Margin"}
+              </Button>
+            </>,
+            actionsContainer,
+          )
+        : null}
     </form>
   );
 }
@@ -1000,17 +1017,59 @@ function ImmigrationBlock({
   paidByRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
   allocation?: ImmigrationAllocation;
 }) {
+  const amount = Number.isFinite(allocation?.expense?.amount)
+    ? allocation!.expense!.amount
+    : 0;
+  const allocationMessage = allocation?.expense
+    ? payerAllocationMessage(allocation.expense)
+    : null;
+  const [open, setOpen] = useState(amount > 0);
+  const previousAmount = useRef(amount);
+
+  useEffect(() => {
+    if (allocationMessage) setOpen(true);
+    else if (previousAmount.current <= 0 && amount > 0) setOpen(true);
+    previousAmount.current = amount;
+  }, [allocationMessage, amount]);
+
+  const frequencyLabel = FREQUENCY_OPTIONS.find(
+    (option) => option.value === frequency,
+  )?.label;
+
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 p-3">
-      <p className="text-sm font-medium text-slate-800">{label}</p>
-      <ImmigrationFields
-        frequency={frequency}
-        amountRegistration={amountRegistration}
-        frequencyRegistration={frequencyRegistration}
-        amortizeRegistration={amortizeRegistration}
-        paidByRegistration={paidByRegistration}
-        allocation={allocation}
-      />
+    <div
+      className={cn(
+        "rounded-md border bg-surface",
+        allocationMessage ? "border-negative" : "border-line",
+      )}
+    >
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="text-sm font-semibold text-foreground">{label}</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted">
+          {formatMoney(amount)}
+          {frequencyLabel ? ` · ${frequencyLabel}` : ""}
+          <span className="ml-2 inline-block w-3 text-center" aria-hidden>
+            {open ? "–" : "+"}
+          </span>
+        </span>
+      </button>
+      {open ? (
+        <div className="border-t border-line px-3 py-3">
+          <ImmigrationFields
+            frequency={frequency}
+            amountRegistration={amountRegistration}
+            frequencyRegistration={frequencyRegistration}
+            amortizeRegistration={amortizeRegistration}
+            paidByRegistration={paidByRegistration}
+            allocation={allocation}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1041,7 +1100,7 @@ function ImmigrationFields({
       <Field label="Amount ($)">
         <Input type="number" step="0.01" min="0" {...amountRegistration} />
       </Field>
-      <Field label="Paid by">
+      <Field label="Paid By">
         {allocation ? (
           <ImmigrationPayerField
             expense={allocation.expense}
@@ -1061,7 +1120,7 @@ function ImmigrationFields({
         <FrequencyField registration={frequencyRegistration} />
       </Field>
       {frequency === "one_time" ? (
-        <Field label="Amortize over (months)" hint="0 applies the full amount now">
+        <Field label="Amortize Over (Months)" hint="0 applies the full amount now">
           <Input type="number" step="1" min="0" {...amortizeRegistration} />
         </Field>
       ) : null}

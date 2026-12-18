@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { CalculatorForm } from "@/components/calculator-form";
 import { ResultsPanel } from "@/components/results-panel";
@@ -41,6 +41,12 @@ export function MarginCalculator() {
   } | null>(null);
   const targetMarginRef = useRef<number | "invalid" | null>(null);
   const applyFormRef = useRef<(() => void) | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const [actionsNode, setActionsNode] = useState<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    setActionsNode(actionsRef.current);
+  }, []);
 
   useEffect(() => {
     setMarginDraft(null);
@@ -109,28 +115,39 @@ export function MarginCalculator() {
   );
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <CalculatorForm
-        onSubmit={handleSubmit}
-        loading={loading}
-        solvedBillRate={solvedBillRate}
-        onRegisterApply={registerApply}
-      />
-      <ResultsPanel
-        result={result}
-        error={error}
-        loading={loading}
-        marginDraft={marginDraft}
-        onMarginDraftChange={handleMarginDraft}
-        canApply={
-          typeof targetFromDraft(
-            marginDraft,
-            result?.monthly.margin_percentage,
-          ) === "number"
-        }
-        applying={applying}
-        onApply={() => applyFormRef.current?.()}
-        marginNotice={marginNotice}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+        <div className="min-w-0 pb-4 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
+          <CalculatorForm
+            onSubmit={handleSubmit}
+            loading={loading}
+            solvedBillRate={solvedBillRate}
+            onRegisterApply={registerApply}
+            actionsContainer={actionsNode}
+          />
+        </div>
+        <div className="min-w-0 pb-4 lg:min-h-0 lg:overflow-y-auto lg:pl-1">
+          <ResultsPanel
+            result={result}
+            error={error}
+            loading={loading}
+            marginDraft={marginDraft}
+            onMarginDraftChange={handleMarginDraft}
+            canApply={
+              typeof targetFromDraft(
+                marginDraft,
+                result?.monthly.margin_percentage,
+              ) === "number"
+            }
+            applying={applying}
+            onApply={() => applyFormRef.current?.()}
+            marginNotice={marginNotice}
+          />
+        </div>
+      </div>
+      <div
+        ref={actionsRef}
+        className="flex shrink-0 flex-wrap justify-end gap-3 border-t border-line bg-background py-3"
       />
     </div>
   );

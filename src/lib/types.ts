@@ -51,25 +51,25 @@ export type ImmigrationFieldKey =
   | "h1_transfer_ead_attorney";
 
 export const IMMIGRATION_FIELD_LABELS: Record<ImmigrationFieldKey, string> = {
-  h1b_filing: "H-1B filing",
-  h1b_attorney: "H-1B attorney fees",
-  h1b_premium: "H-1B premium processing",
+  h1b_filing: "H-1B Filing",
+  h1b_attorney: "H-1B Attorney Fees",
+  h1b_premium: "H-1B Premium Processing",
   h4: "H-4",
-  h4_attorney: "H-4 attorney fees",
+  h4_attorney: "H-4 Attorney Fees",
   ead: "EAD",
-  ead_attorney: "H-4 EAD attorney fees",
+  ead_attorney: "H-4 EAD Attorney Fees",
   opt: "OPT",
   stem_opt: "STEM OPT",
   tn: "TN",
   perm: "PERM",
   i140: "I-140",
-  h1_transfer_filing: "H-1B transfer filing fees",
-  h1_transfer_attorney: "Attorney / legal fees",
-  h1_transfer_premium: "Premium processing fee",
-  h1_transfer_h4: "H-4 dependent filing expenses",
-  h1_transfer_h4_attorney: "H-4 attorney fees",
-  h1_transfer_ead: "H-4 EAD expenses",
-  h1_transfer_ead_attorney: "H-4 EAD attorney fees",
+  h1_transfer_filing: "H-1B Transfer Filing Fees",
+  h1_transfer_attorney: "Attorney / Legal Fees",
+  h1_transfer_premium: "Premium Processing Fee",
+  h1_transfer_h4: "H-4 Dependent Filing Expenses",
+  h1_transfer_h4_attorney: "H-4 Attorney Fees",
+  h1_transfer_ead: "H-4 EAD Expenses",
+  h1_transfer_ead_attorney: "H-4 EAD Attorney Fees",
 };
 
 export const IMMIGRATION_FIELDS_BY_VISA: Record<
