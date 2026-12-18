@@ -77,8 +77,90 @@ function Metric({
   );
 }
 
+function OfferHero({
+  label,
+  amount,
+  unit,
+  supporting,
+  profitAmount,
+  profitTag,
+  tone,
+}: {
+  label: string;
+  amount: string;
+  unit?: string;
+  supporting?: string;
+  profitAmount: string;
+  profitTag: string;
+  tone: "profit" | "loss" | "even";
+}) {
+  const tagClass =
+    tone === "loss"
+      ? "bg-rose-100 text-rose-800"
+      : tone === "even"
+        ? "bg-amber-100 text-amber-900"
+        : "bg-emerald-100 text-emerald-800";
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-teal-950 via-teal-700 to-emerald-500 px-6 py-8 text-white shadow-xl shadow-teal-900/30 sm:px-8 sm:py-10">
+      <div className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-white/10" />
+      <div className="pointer-events-none absolute -bottom-20 right-8 h-40 w-40 rounded-full bg-white/10" />
+      <p className="relative text-xs font-semibold uppercase tracking-[0.22em] text-white/80">
+        {label}
+      </p>
+      <p className="relative mt-3 flex flex-wrap items-end gap-x-2 gap-y-1">
+        <span className="font-display text-6xl font-semibold leading-none tracking-tight sm:text-7xl">
+          {amount}
+        </span>
+        {unit ? (
+          <span className="mb-1 text-xl font-medium text-white/80 sm:text-2xl">
+            {unit}
+          </span>
+        ) : null}
+      </p>
+      {supporting ? (
+        <p className="relative mt-3 text-sm text-white/85">{supporting}</p>
+      ) : null}
+      <div className="relative mt-5 flex items-center gap-3">
+        <span
+          className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide ${tagClass}`}
+        >
+          {profitTag}
+        </span>
+        <span className="font-display text-3xl font-semibold tracking-tight">
+          {profitAmount}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function payerHasAmount(costs: PayerCostBreakdown): boolean {
   return costs.employer !== 0 || costs.employee !== 0 || costs.client !== 0;
+}
+
+function decisionOffer(
+  result: MarginCalculateResponse,
+  money: (value: number | null | undefined) => string,
+) {
+  const solve = result.solve;
+  if (!solve) return null;
+
+  const tone: "profit" | "loss" | "even" =
+    result.status === "loss" ? "loss" : result.status === "break_even" ? "even" : "profit";
+  const profitTag = tone === "loss" ? "Loss" : tone === "even" ? "Break-even" : "Profit";
+
+  return {
+    title: "Hourly pay you can give",
+    description: "After your expenses and margin.",
+    label: "Hourly pay you can give",
+    amount: money(solve.max_hourly_pay_rate),
+    unit: "/hour",
+    supporting: `${money(solve.max_annual_salary)} a year`,
+    profitAmount: money(Math.abs(result.monthly.profit)),
+    profitTag,
+    tone,
+  };
 }
 
 export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
@@ -110,7 +192,8 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
         <CardHeader>
           <CardTitle>Results</CardTitle>
           <CardDescription>
-            Submit the form to see profitability, margin, and break-even.
+            Enter the pay an employee asked for, or the rate a client offered.
+            The result shows what you can pay or charge, and the profit or loss.
           </CardDescription>
         </CardHeader>
       </Card>
@@ -134,8 +217,54 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
     payerHasAmount(supplemental[row.key]),
   );
 
+  const solve = result.solve;
+  const offer = solve?.feasible ? decisionOffer(result, money) : null;
+  const solveBody = !solve ? null : solve.feasible && offer ? (
+    <div className="space-y-3">
+      <OfferHero
+        label={offer.label}
+        amount={offer.amount}
+        unit={offer.unit}
+        supporting={offer.supporting}
+        profitAmount={offer.profitAmount}
+        profitTag={offer.profitTag}
+        tone={offer.tone}
+      />
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Metric
+          label="Client hourly rate"
+          value={money(solve.required_hourly_billing_rate)}
+        />
+        <Metric
+          label="Annual salary you can give"
+          value={money(solve.max_annual_salary)}
+        />
+        <Metric
+          label="Monthly profit or loss"
+          value={money(result.monthly.profit)}
+        />
+      </div>
+    </div>
+  ) : (
+    <p className="text-sm text-rose-700">
+      This client rate and cost load cannot meet your margin, even at zero pay.
+      Raise the client rate or lower expenses.
+    </p>
+  );
+
   return (
     <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>{offer?.title ?? "The deal"}</CardTitle>
+          <CardDescription>
+            {offer?.description ??
+              "Rates include employment costs, commissions, net-term financing, and your margin."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">{solveBody}</CardContent>
+      </Card>
+
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
           <div>

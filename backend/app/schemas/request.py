@@ -33,7 +33,10 @@ Compensation = Annotated[
 class BillingInput(BaseModel):
     """Client billing inputs shared by both pay types."""
 
-    bill_rate: Annotated[float, Field(gt=0, description="Client billing rate per hour")]
+    bill_rate: Annotated[
+        float | None,
+        Field(gt=0, description="Client billing rate per hour"),
+    ] = None
     monthly_billable_hours: Annotated[
         float, Field(ge=0, description="Hours billed to the client this month")
     ]
@@ -136,12 +139,18 @@ class AdditionalExpenseInput(PayerSplitInput):
     amortize_over_months: Annotated[int | None, Field(gt=0)] = None
 
 
+SolveFor = Literal["margin", "bill_rate", "pay"]
+
+
 class MarginCalculateRequest(BaseModel):
     """POST /api/v1/calculate-margin request body."""
 
-    compensation: Compensation
+    compensation: Compensation | None = None
     billing: BillingInput
     employment: EmploymentInput
+    solve_for: SolveFor = "margin"
+    pay_type: Literal["salaried", "hourly"] | None = None
+    monthly_paid_hours: Annotated[float | None, Field(ge=0)] = None
     expenses: ExpensesInput = Field(default_factory=ExpensesInput)
     commission: CommissionInput = Field(default_factory=CommissionInput)
     employee_id: str | None = None
@@ -165,15 +174,42 @@ class MarginCalculateRequest(BaseModel):
             raise ValueError(f"currency must be one of: {', '.join(supported)}")
         return self
 
+    @model_validator(mode="after")
+    def validate_solve_inputs(self) -> "MarginCalculateRequest":
+        if self.solve_for in ("margin", "bill_rate") and self.compensation is None:
+            raise ValueError("compensation is required unless solve_for is pay")
+        if self.solve_for in ("margin", "pay") and self.billing.bill_rate is None:
+            raise ValueError("bill_rate is required unless solve_for is bill_rate")
+        if self.solve_for == "pay":
+            pay_type = (
+                self.compensation.pay_type
+                if self.compensation is not None
+                else self.pay_type or "salaried"
+            )
+            paid_hours = (
+                self.compensation.monthly_paid_hours
+                if isinstance(self.compensation, HourlyCompensation)
+                else self.monthly_paid_hours
+            )
+            if pay_type == "hourly" and (paid_hours is None or paid_hours <= 0):
+                raise ValueError(
+                    "monthly_paid_hours must be greater than 0 when solving hourly pay"
+                )
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def accept_flat_payload(cls, value: object) -> object:
         """Normalize the convenient flat payload while retaining the original API."""
-        if not isinstance(value, dict) or "compensation" in value:
+        if not isinstance(value, dict) or "compensation" in value or "billing" in value:
             return value
         data = dict(value)
         pay_type = data.get("pay_type")
-        if pay_type == "salaried":
+        solve_for = data.get("solve_for", "margin")
+        solving_pay = solve_for == "pay"
+        if pay_type == "salaried" and (
+            not solving_pay or data.get("annual_salary") is not None
+        ):
             data["compensation"] = {
                 "pay_type": pay_type,
                 "annual_salary": data.get("annual_salary"),
@@ -181,7 +217,9 @@ class MarginCalculateRequest(BaseModel):
                     "standard_annual_hours", get_calculation_config().standard_annual_hours
                 ),
             }
-        elif pay_type == "hourly":
+        elif pay_type == "hourly" and (
+            not solving_pay or data.get("hourly_pay_rate") is not None
+        ):
             data["compensation"] = {
                 "pay_type": pay_type,
                 "hourly_pay_rate": data.get("hourly_pay_rate"),

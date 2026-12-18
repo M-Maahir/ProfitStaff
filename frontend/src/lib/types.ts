@@ -1,4 +1,5 @@
 export type PayType = "hourly" | "salaried";
+export type SolveFor = "margin" | "bill_rate" | "pay";
 export type PaidBy = "employer" | "employee" | "client" | "shared";
 export type Frequency = "monthly" | "annual" | "one_time";
 
@@ -74,7 +75,7 @@ export interface AdditionalExpenseInput extends PayerShares {
 }
 
 export interface MarginCalculateRequest {
-  compensation:
+  compensation?:
     | { pay_type: "salaried"; annual_salary: number }
     | {
         pay_type: "hourly";
@@ -82,12 +83,15 @@ export interface MarginCalculateRequest {
         monthly_paid_hours: number;
       };
   billing: {
-    bill_rate: number;
+    bill_rate?: number;
     monthly_billable_hours: number;
   };
   employment: {
     visa_type: VisaType;
   };
+  solve_for: SolveFor;
+  pay_type?: PayType;
+  monthly_paid_hours?: number;
   expenses: {
     monthly_insurance: number;
     workers_comp_per_hour: number;
@@ -192,6 +196,14 @@ export interface MarginCalculateResponse {
     hourly_billing_rate: number | null;
     met: boolean | null;
   };
+  solve: {
+    solve_for: SolveFor;
+    feasible: boolean;
+    required_hourly_billing_rate: number | null;
+    max_hourly_pay_rate: number | null;
+    max_annual_salary: number | null;
+    max_effective_pay_per_hour: number | null;
+  };
   status: "profitable" | "break_even" | "loss";
 }
 
@@ -218,6 +230,7 @@ export interface AdditionalExpenseForm extends TimedExpenseForm {
 }
 
 export interface CalculatorFormValues {
+  solve_for: SolveFor;
   pay_type: PayType;
   employee_id: string;
   currency: string;
@@ -284,6 +297,7 @@ function emptyTimedExpense(
 
 export function createDefaultFormValues(): CalculatorFormValues {
   return {
+    solve_for: "bill_rate",
     pay_type: "salaried",
     employee_id: "",
     currency: "USD",
@@ -359,6 +373,7 @@ export function randomFormValues(): CalculatorFormValues {
   const extraExpenseCount = pickRandom([0, 1, 2]);
 
   return {
+    solve_for: pickRandom(["margin", "bill_rate", "pay"] as const),
     pay_type,
     employee_id: `EMP-${Math.floor(randomInRange(100, 999, 0))}`,
     currency: "USD",
@@ -501,8 +516,11 @@ function toImmigrationExpense(
 export function toApiRequest(
   values: CalculatorFormValues,
 ): MarginCalculateRequest {
-  const compensation =
-    values.pay_type === "salaried"
+  const solvingPay = values.solve_for === "pay";
+  const solvingBillRate = values.solve_for === "bill_rate";
+  const compensation = solvingPay
+    ? undefined
+    : values.pay_type === "salaried"
       ? {
           pay_type: "salaried" as const,
           annual_salary: finiteNumber(values.annual_salary),
@@ -514,14 +532,18 @@ export function toApiRequest(
         };
 
   const employeeId = values.employee_id.trim();
+  const billRate = finiteNumber(values.bill_rate);
 
   return {
-    compensation,
+    ...(compensation ? { compensation } : {}),
     billing: {
-      bill_rate: finiteNumber(values.bill_rate),
+      ...(solvingBillRate ? {} : { bill_rate: billRate }),
       monthly_billable_hours: finiteNumber(values.monthly_billable_hours),
     },
     employment: { visa_type: values.visa_type },
+    solve_for: values.solve_for,
+    pay_type: values.pay_type,
+    monthly_paid_hours: finiteNumber(values.monthly_paid_hours),
     expenses: {
       monthly_insurance: finiteNumber(values.monthly_insurance),
       workers_comp_per_hour: finiteNumber(values.workers_comp_per_hour),

@@ -8,12 +8,12 @@ export default function HomePage() {
           Staffing Margin Calculator
         </p>
         <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
-          Is this hire profitable?
+          What can you pay, and does it profit?
         </h1>
         <p className="mt-4 text-base text-slate-600">
-          Compare client billing against pay, payroll, health, immigration, and
-          other employment costs for hourly or salaried staff. Calculations
-          match the ARS Excel margin workbook.
+          An employee names a pay, or a client names a rate. Your expenses and
+          margin decide the missing number, and the profit or loss on that
+          amount.
         </p>
       </header>
       <MarginCalculator />

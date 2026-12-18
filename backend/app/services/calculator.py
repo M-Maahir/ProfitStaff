@@ -9,6 +9,7 @@ from app.schemas.response import (
     MarginCalculateResponse,
     MonthlyMetrics,
     PayerCostBreakdown,
+    SolveMetrics,
     SupplementalExpenseBreakdown,
     TargetMetrics,
 )
@@ -16,6 +17,7 @@ from app.services.compensation import calculate_compensation
 from app.services.expenses import calculate_expenses
 from app.services.profitability import calculate_profitability
 from app.services.revenue import calculate_revenue
+from app.services.solver import resolve_solve
 
 
 def _round_money(value: float | None, digits: int = 2) -> float | None:
@@ -29,6 +31,11 @@ def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse
 
     Intermediate math uses full precision; only response fields are rounded.
     """
+    solved = resolve_solve(request)
+    request = solved.request
+    if request.compensation is None or request.billing.bill_rate is None:
+        raise ValueError("compensation and bill_rate are required after solving")
+
     compensation = calculate_compensation(request)
     revenue = calculate_revenue(request.billing)
     expenses = calculate_expenses(
@@ -147,6 +154,22 @@ def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse
             desired_employer_margin=request.desired_employer_margin,
             hourly_billing_rate=_round_money(profitability.target_hourly_rate),
             met=meets_target,
+        ),
+        solve=SolveMetrics(
+            solve_for=solved.solve_for,
+            feasible=solved.feasible,
+            required_hourly_billing_rate=_round_money(
+                solved.required_hourly_billing_rate
+            ),
+            max_hourly_pay_rate=_round_money(
+                solved.max_pay.max_hourly_pay_rate if solved.max_pay else None
+            ),
+            max_annual_salary=_round_money(
+                solved.max_pay.max_annual_salary if solved.max_pay else None
+            ),
+            max_effective_pay_per_hour=_round_money(
+                solved.max_pay.max_effective_pay_per_hour if solved.max_pay else None
+            ),
         ),
         status=profitability.status,
     )

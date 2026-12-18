@@ -97,6 +97,17 @@ class TargetMetrics(BaseModel):
     met: bool | None
 
 
+class SolveMetrics(BaseModel):
+    """Missing pay or bill rate solved from the desired employer margin."""
+
+    solve_for: Literal["margin", "bill_rate", "pay"]
+    feasible: bool
+    required_hourly_billing_rate: float | None
+    max_hourly_pay_rate: float | None
+    max_annual_salary: float | None
+    max_effective_pay_per_hour: float | None
+
+
 class MarginCalculateResponse(BaseModel):
     """POST /api/v1/calculate-margin response body."""
 
@@ -108,6 +119,7 @@ class MarginCalculateResponse(BaseModel):
     break_even: BreakEvenMetrics
     financing: FinancingMetrics
     target: TargetMetrics
+    solve: SolveMetrics
     status: Literal["profitable", "break_even", "loss"]
 
     model_config = {

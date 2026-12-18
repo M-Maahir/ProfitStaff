@@ -83,6 +83,7 @@ Important workbook rules preserved in code:
 - Annual figures = monthly × 12
 - Break-even bill rate accounts for recruiter / sales / VMS:  
   `non_commission_cost_per_hour / (1 − commission%)`
+- `solve_for` can be `margin` (both pay and bill rate known), `bill_rate` (pay known), or `pay` (customer hourly rate known). The solver uses the desired employer margin, commissions, and net-term financing.
 
 Run parity tests:
 
@@ -122,6 +123,31 @@ Hourly compensation object:
   "pay_type": "hourly",
   "hourly_pay_rate": 65,
   "monthly_paid_hours": 160
+}
+```
+
+Solve the customer hourly rate from salary:
+
+```json
+{
+  "solve_for": "bill_rate",
+  "compensation": { "pay_type": "salaried", "annual_salary": 140000 },
+  "billing": { "monthly_billable_hours": 160 },
+  "employment": { "visa_type": "H1B" },
+  "desired_employer_margin": 0.2
+}
+```
+
+Solve the maximum hourly pay from the customer rate:
+
+```json
+{
+  "solve_for": "pay",
+  "pay_type": "hourly",
+  "monthly_paid_hours": 160,
+  "billing": { "bill_rate": 110, "monthly_billable_hours": 160 },
+  "employment": { "visa_type": "H1B" },
+  "desired_employer_margin": 0.2
 }
 ```
 

@@ -29,6 +29,7 @@ import {
   type Frequency,
   type PaidBy,
   type PayerShares,
+  type SolveFor,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -204,6 +205,24 @@ const IMMIGRATION_ITEMS = [
   { key: "i140", label: "I-140" },
 ] as const;
 
+const SOLVE_OPTIONS: { value: SolveFor; label: string; hint: string }[] = [
+  {
+    value: "bill_rate",
+    label: "Employee named the pay",
+    hint: "They asked for a salary or hourly pay. Your expenses and profit target set the client rate, and the profit or loss on that pay.",
+  },
+  {
+    value: "pay",
+    label: "Client named the rate",
+    hint: "The client named a rate. Your margin and expenses set how much you can pay the employee, and the profit or loss on that pay.",
+  },
+  {
+    value: "margin",
+    label: "Both amounts are known",
+    hint: "Enter the pay they want and the client rate. See whether that deal is a profit or a loss, and the most you could pay.",
+  },
+];
+
 export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
   const { register, handleSubmit, watch, setValue, reset, control } =
     useForm<CalculatorFormValues>({
@@ -220,9 +239,12 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
   });
 
   const payType = watch("pay_type");
+  const solveFor = watch("solve_for");
   const immigration = watch("immigration");
   const extraExpenses = watch("additional_expenses");
   const health = watch("health");
+  const solvingPay = solveFor === "pay";
+  const solvingBillRate = solveFor === "bill_rate";
 
   const fillRandomly = () => {
     const values = randomFormValues();
@@ -236,10 +258,32 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
         <CardHeader>
           <CardTitle>Compensation & billing</CardTitle>
           <CardDescription>
-            Choose pay type, then enter rate and client billing details
+            Start from the pay an employee asked for, the rate a client offered,
+            or both. Expenses and your margin fill in the rest.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="grid gap-2 sm:grid-cols-3">
+            {SOLVE_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setValue("solve_for", option.value)}
+                className={cn(
+                  "rounded-md border px-3 py-2 text-left text-sm font-medium transition-colors",
+                  solveFor === option.value
+                    ? "border-teal-700 bg-teal-700 text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">
+            {SOLVE_OPTIONS.find((option) => option.value === solveFor)?.hint}
+          </p>
+
           <div className="flex gap-2">
             {(["salaried", "hourly"] as const).map((type) => (
               <button
@@ -258,7 +302,26 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
             ))}
           </div>
 
-          {payType === "salaried" ? (
+          {solvingPay ? (
+            payType === "hourly" ? (
+              <Field
+                label="Monthly paid hours"
+                hint="Used to convert the solved monthly pay into an hourly rate."
+              >
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  {...register("monthly_paid_hours", { valueAsNumber: true })}
+                />
+              </Field>
+            ) : (
+              <p className="text-sm text-slate-600">
+                The client rate decides how much salary you can pay. The result
+                shows that salary as hourly pay, and the profit or loss.
+              </p>
+            )
+          ) : payType === "salaried" ? (
             <Field label="Annual salary ($)">
               <Input
                 type="number"
@@ -289,14 +352,21 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Client billing rate ($/hr)">
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                {...register("bill_rate", { valueAsNumber: true })}
-              />
-            </Field>
+            {solvingBillRate ? (
+              <p className="text-sm text-slate-600 sm:col-span-2">
+                Their requested pay is the given amount. We solve the client
+                rate that still leaves your profit after expenses.
+              </p>
+            ) : (
+              <Field label="Client billing rate ($/hr)">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  {...register("bill_rate", { valueAsNumber: true })}
+                />
+              </Field>
+            )}
             <Field label="Monthly billable hours">
               <Input
                 type="number"
@@ -360,7 +430,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
             </Field>
             <Field
               label="Desired employer margin (%)"
-              hint="Target margin used to compute the required bill rate."
+              hint="Target margin used to solve pay or the customer hourly rate."
               nowrap
             >
               <Input
@@ -809,7 +879,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
           Fill randomly
         </Button>
         <Button type="submit" className="w-full flex-1" size="lg" disabled={loading}>
-          {loading ? "Calculating…" : "Calculate margin"}
+          {loading ? "Calculating…" : "Calculate"}
         </Button>
       </div>
     </form>

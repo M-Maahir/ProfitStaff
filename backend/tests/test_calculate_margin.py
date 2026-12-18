@@ -390,3 +390,88 @@ def test_net_term_interest_and_desired_margin(client: TestClient) -> None:
     expected_target = round(83.75279166666667 / (1 - financing_rate - 0.20), 2)
     assert body["target"]["hourly_billing_rate"] == expected_target
     assert body["target"]["desired_employer_margin"] == 0.20
+
+
+def test_solve_required_bill_rate_from_salary(client: TestClient) -> None:
+    payload = {
+        "solve_for": "bill_rate",
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "desired_employer_margin": 0.20,
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    required_rate = body["solve"]["required_hourly_billing_rate"]
+    expected_rate = round(83.75279166666667 / 0.80, 2)
+    assert body["solve"]["solve_for"] == "bill_rate"
+    assert body["solve"]["feasible"] is True
+    assert required_rate == expected_rate
+    assert body["target"]["hourly_billing_rate"] == expected_rate
+    assert body["monthly"]["margin_percentage"] == pytest.approx(20.0, abs=0.05)
+
+
+def test_solve_max_pay_from_bill_rate(client: TestClient) -> None:
+    payload = {
+        "solve_for": "pay",
+        "pay_type": "hourly",
+        "monthly_paid_hours": 160,
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "desired_employer_margin": 0.20,
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    burden = 0.006 + 0.027 + 0.35 + 0.50 + 700 / 160
+    expected_effective = (110 * 0.80 - burden) / 1.0765
+    expected_hourly = round(expected_effective, 2)
+    expected_salary = round(expected_effective * 160 * 12, 2)
+    assert body["solve"]["solve_for"] == "pay"
+    assert body["solve"]["feasible"] is True
+    assert body["solve"]["max_hourly_pay_rate"] == expected_hourly
+    assert body["solve"]["max_annual_salary"] == expected_salary
+    assert body["hourly"]["standard_pay_cost"] == expected_hourly
+    assert body["monthly"]["margin_percentage"] == pytest.approx(20.0, abs=0.05)
+
+
+def test_margin_mode_also_reports_max_pay(client: TestClient) -> None:
+    payload = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "desired_employer_margin": 0.20,
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["solve"]["solve_for"] == "margin"
+    assert body["solve"]["max_annual_salary"] > 140000
+    assert body["solve"]["required_hourly_billing_rate"] == body["target"]["hourly_billing_rate"]
+
+
+def test_solve_pay_requires_bill_rate(client: TestClient) -> None:
+    payload = {
+        "solve_for": "pay",
+        "pay_type": "salaried",
+        "billing": {"monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 422

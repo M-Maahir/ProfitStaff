@@ -12,7 +12,7 @@ router = APIRouter(tags=["calculate"])
 @router.post("/calculate-margin",response_model=MarginCalculateResponse,summary="Calculate staffing margin",)
 
 async def calculate_margin_endpoint(request: MarginCalculateRequest,) -> MarginCalculateResponse:
-    """Calculate revenue, employment cost, profit, margin, and break-even."""
+    """Calculate margin, or solve the missing bill rate or employee pay."""
     #(MarginCalculateRequest is the structured data) -> we are expected it to return the same structured data
     
     return calculate_margin(request) #This will return the same structed data
