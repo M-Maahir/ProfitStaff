@@ -1,0 +1,59 @@
+{
+  "default_currency": "USD",
+  "supported_currencies": [
+    "USD"
+  ],
+  "standard_annual_hours": 2080,
+  "visa_payroll_rates": {
+    "US Citizen": {
+      "fica_rate": 0.0765,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "Green Card": {
+      "fica_rate": 0.0765,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "H1B": {
+      "fica_rate": 0.0765,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "H4 EAD": {
+      "fica_rate": 0.0765,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "TN": {
+      "fica_rate": 0.0765,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "OPT": {
+      "fica_rate": 0.0,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "STEM OPT": {
+      "fica_rate": 0.0,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "CPT": {
+      "fica_rate": 0.0,
+      "futa_per_hour": 0.006,
+      "suta_per_hour": 0.027
+    },
+    "1099": {
+      "fica_rate": 0.0,
+      "futa_per_hour": 0.0,
+      "suta_per_hour": 0.0
+    },
+    "C2C": {
+      "fica_rate": 0.0,
+      "futa_per_hour": 0.0,
+      "suta_per_hour": 0.0
+    }
+  }
+}

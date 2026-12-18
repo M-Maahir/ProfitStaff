@@ -1,0 +1,53 @@
+{
+  "request": {
+    "compensation": {
+      "pay_type": "salaried",
+      "annual_salary": 140000
+    },
+    "billing": {
+      "bill_rate": 110,
+      "monthly_billable_hours": 160
+    },
+    "employment": {
+      "visa_type": "H1B"
+    },
+    "expenses": {
+      "monthly_insurance": 700,
+      "workers_comp_per_hour": 0.35,
+      "pto_per_hour": 0,
+      "retirement_per_hour": 0,
+      "admin_per_hour": 0.50,
+      "visa_expense_per_hour": 0
+    },
+    "commission": {
+      "recruiter_percentage": 0,
+      "sales_percentage": 0,
+      "vms_percentage": 0
+    }
+  },
+  "expected": {
+    "monthly": {
+      "revenue": 17600.0,
+      "gross_pay": 11666.67,
+      "total_cost": 13400.45,
+      "profit": 4199.55,
+      "margin_percentage": 23.86
+    },
+    "hourly": {
+      "standard_pay_cost": 67.31,
+      "effective_pay_cost": 72.92,
+      "total_cost": 83.75,
+      "profit": 26.25
+    },
+    "annual": {
+      "revenue": 211200.0,
+      "gross_pay": 140000.0,
+      "total_cost": 160805.36,
+      "profit": 50394.64
+    },
+    "break_even": {
+      "hourly_billing_rate": 83.75
+    },
+    "status": "profitable"
+  }
+}
