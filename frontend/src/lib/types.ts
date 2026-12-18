@@ -349,123 +349,190 @@ function pickRandom<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)]!;
 }
 
-function randomTimedExpense(
-  partial: Partial<TimedExpenseForm> = {},
+function chance(probability: number): boolean {
+  return Math.random() < probability;
+}
+
+function timedExpense(
+  partial: Partial<TimedExpenseForm> & Pick<TimedExpenseForm, "paid_by">,
 ): TimedExpenseForm {
-  const paid_by = partial.paid_by ?? pickRandom(["employer", "employee", "client", "shared"] as const);
   return {
-    amount: randomInRange(0, 3000, 0),
-    attorney_fee: randomInRange(0, 2500, 0),
-    frequency: pickRandom(["monthly", "annual", "one_time"]),
-    amortize_over_months: pickRandom([0, 12, 24, 36]),
-    paid_by,
-    ...sharesForPayer(paid_by),
+    ...emptyTimedExpense(partial),
+    frequency: "one_time",
     ...partial,
+    ...sharesForPayer(partial.paid_by),
   };
 }
 
-/** Populate the calculator with plausible random demo inputs. */
+const ROLE_BANDS = {
+  junior: {
+    salary: [92000, 108000],
+    hourly: [44, 52],
+    markup: [1.58, 1.78],
+  },
+  mid: {
+    salary: [118000, 142000],
+    hourly: [56, 70],
+    markup: [1.48, 1.68],
+  },
+  senior: {
+    salary: [148000, 178000],
+    hourly: [74, 92],
+    markup: [1.42, 1.6],
+  },
+} as const;
+
+/** Populate the calculator with a coherent staffing placement. */
 export function randomFormValues(): CalculatorFormValues {
-  const pay_type = pickRandom(["salaried", "hourly"] as const);
-  const monthly_billable_hours = pickRandom([120, 140, 152, 160, 168, 176]);
-  const bill_rate = randomInRange(85, 185, 0);
-  const extraH4Count = pickRandom([0, 0, 1]);
-  const extraExpenseCount = pickRandom([0, 1, 2]);
+  const defaults = createDefaultFormValues();
+  const visa_type = pickRandom([
+    "H1B",
+    "H1B",
+    "H1B",
+    "US Citizen",
+    "Green Card",
+    "H4 EAD",
+    "OPT",
+    "STEM OPT",
+    "TN",
+    "1099",
+    "C2C",
+  ] as const);
+  const contractor = visa_type === "1099" || visa_type === "C2C";
+  const pay_type: PayType = contractor
+    ? "hourly"
+    : pickRandom(["salaried", "salaried", "hourly"] as const);
+  const band = ROLE_BANDS[pickRandom(["junior", "mid", "mid", "senior"] as const)];
+  const annual_salary = randomInRange(band.salary[0], band.salary[1], 0);
+  const hourly_pay_rate =
+    pay_type === "hourly"
+      ? randomInRange(band.hourly[0], band.hourly[1], 0)
+      : Math.round((annual_salary / 2080) * 100) / 100;
+  const monthly_billable_hours = pickRandom([152, 160, 160, 168]);
+  const payPerHour =
+    pay_type === "hourly" ? hourly_pay_rate : annual_salary / 2080;
+  const bill_rate = Math.round(
+    payPerHour * randomInRange(band.markup[0], band.markup[1], 2),
+  );
+  const matchRate = randomInRange(0.03, 0.04, 3);
+  const mspDeal = chance(0.45);
+  const h1bCase = visa_type === "H1B";
+  const includeH4 = h1bCase && chance(0.35);
+  const extraLaptop = chance(0.55);
 
   return {
-    solve_for: pickRandom(["margin", "bill_rate", "pay"] as const),
+    ...defaults,
     pay_type,
     employee_id: `EMP-${Math.floor(randomInRange(100, 999, 0))}`,
-    currency: "USD",
-    annual_salary: randomInRange(90000, 180000, 0),
-    hourly_pay_rate: randomInRange(45, 95, 0),
-    monthly_paid_hours: pickRandom([
-      monthly_billable_hours,
-      monthly_billable_hours,
-      Math.max(80, monthly_billable_hours - 16),
-      monthly_billable_hours + 8,
-    ]),
+    annual_salary,
+    hourly_pay_rate,
+    monthly_paid_hours: monthly_billable_hours,
     bill_rate,
     monthly_billable_hours,
-    visa_type: pickRandom(VISA_OPTIONS),
-    monthly_insurance: randomInRange(0, 1200, 0),
-    workers_comp_per_hour: randomInRange(0, 0.8, 2),
-    pto_per_hour: randomInRange(0, 2.5, 2),
-    retirement_per_hour: randomInRange(0, 3, 2),
-    admin_per_hour: randomInRange(0.25, 1.25, 2),
-    visa_expense_per_hour: randomInRange(0, 1.5, 2),
-    recruiter_percentage: randomInRange(0, 8, 1),
-    sales_percentage: randomInRange(0, 8, 1),
-    vms_percentage: randomInRange(0, 5, 1),
-    net_term_days: pickRandom(NET_TERM_OPTIONS),
-    interest_rate: randomInRange(0, 12, 2),
-    desired_employer_margin: randomInRange(10, 30, 1),
-    health: {
-      general: {
-        monthly_amount: randomInRange(200, 800, 0),
-        paid_by: "shared",
-        employer_share: 80,
-        employee_share: 20,
-        client_share: 0,
-      },
-      dental: (() => {
-        const paid_by = pickRandom(["employer", "employee"] as const);
-        return {
-          monthly_amount: randomInRange(0, 80, 0),
-          paid_by,
-          ...sharesForPayer(paid_by),
-        };
-      })(),
-      eye: (() => {
-        const paid_by = pickRandom(["employer", "employee"] as const);
-        return {
-          monthly_amount: randomInRange(0, 40, 0),
-          paid_by,
-          ...sharesForPayer(paid_by),
-        };
-      })(),
-    },
+    visa_type,
+    monthly_insurance: contractor ? 0 : randomInRange(480, 820, 0),
+    workers_comp_per_hour: contractor ? 0 : randomInRange(0.22, 0.42, 2),
+    pto_per_hour:
+      contractor || pay_type === "salaried" ? 0 : randomInRange(1.8, 2.8, 2),
+    retirement_per_hour: contractor
+      ? 0
+      : Math.round(payPerHour * matchRate * 100) / 100,
+    admin_per_hour: randomInRange(0.4, 0.7, 2),
+    visa_expense_per_hour: h1bCase ? randomInRange(0.35, 0.75, 2) : 0,
+    recruiter_percentage: chance(0.4) ? randomInRange(1, 3, 1) : 0,
+    sales_percentage: randomInRange(0.5, 2, 1),
+    vms_percentage: mspDeal ? randomInRange(2.5, 4, 1) : 0,
+    net_term_days: pickRandom([30, 30, 45, 60] as const),
+    interest_rate: randomInRange(7.5, 10.5, 2),
+    desired_employer_margin: randomInRange(18, 26, 1),
+    health: contractor
+      ? defaults.health
+      : {
+          general: {
+            monthly_amount: randomInRange(540, 760, 0),
+            paid_by: "shared",
+            employer_share: 80,
+            employee_share: 20,
+            client_share: 0,
+          },
+          dental: {
+            monthly_amount: randomInRange(32, 48, 0),
+            paid_by: "employer",
+            ...sharesForPayer("employer"),
+          },
+          eye: {
+            monthly_amount: randomInRange(10, 16, 0),
+            paid_by: "employer",
+            ...sharesForPayer("employer"),
+          },
+        },
     immigration: {
-      h1b_premium: randomTimedExpense({
-        frequency: "one_time",
-        amortize_over_months: 12,
-        paid_by: "employer",
-      }),
-      h4: randomTimedExpense({
-        amount: randomInRange(0, 800, 0),
-        frequency: "one_time",
-        paid_by: "employee",
-      }),
-      additional_h4s: Array.from({ length: extraH4Count }, (_, index) => ({
-        ...randomTimedExpense({
-          amount: 470,
-          frequency: "one_time",
-          paid_by: "employee",
-        }),
-        label: `Dependent ${index + 1}`,
-      })),
-      perm: randomTimedExpense({
-        frequency: "one_time",
-        amortize_over_months: 36,
-        paid_by: "employer",
-      }),
-      i140: randomTimedExpense({
-        amount: randomInRange(0, 1500, 0),
-        frequency: "one_time",
-        amortize_over_months: 36,
-        paid_by: "client",
-      }),
+      h1b_premium: h1bCase && chance(0.6)
+        ? timedExpense({
+            amount: 2805,
+            attorney_fee: 2500,
+            amortize_over_months: 12,
+            paid_by: "employer",
+          })
+        : defaults.immigration.h1b_premium,
+      h4: includeH4
+        ? timedExpense({
+            amount: 470,
+            attorney_fee: 850,
+            amortize_over_months: 12,
+            paid_by: "employee",
+          })
+        : defaults.immigration.h4,
+      additional_h4s: [],
+      perm: h1bCase && chance(0.3)
+        ? timedExpense({
+            amount: 0,
+            attorney_fee: 4500,
+            amortize_over_months: 36,
+            paid_by: "employer",
+          })
+        : defaults.immigration.perm,
+      i140: h1bCase && chance(0.35)
+        ? timedExpense({
+            amount: 715,
+            attorney_fee: 3000,
+            amortize_over_months: 36,
+            paid_by: "employer",
+          })
+        : defaults.immigration.i140,
     },
-    additional_expenses: Array.from({ length: extraExpenseCount }, (_, index) => ({
-      ...randomTimedExpense({ frequency: index === 0 ? "monthly" : "annual" }),
-      category: pickRandom(["technology", "travel", "training", "equipment"]),
-      name: pickRandom([
-        "Software subscriptions",
-        "Client travel",
-        "Laptop",
-        "Training",
-      ]),
-    })),
+    additional_expenses: extraLaptop
+      ? [
+          {
+            ...timedExpense({
+              amount: randomInRange(1400, 2100, 0),
+              amortize_over_months: 24,
+              paid_by: "employer",
+            }),
+            category: "equipment",
+            name: "Laptop",
+          },
+          {
+            ...emptyTimedExpense({
+              amount: randomInRange(45, 95, 0),
+              frequency: "monthly",
+              paid_by: "employer",
+            }),
+            category: "technology",
+            name: "Software subscriptions",
+          },
+        ]
+      : [
+          {
+            ...emptyTimedExpense({
+              amount: randomInRange(45, 95, 0),
+              frequency: "monthly",
+              paid_by: "employer",
+            }),
+            category: "technology",
+            name: "Software subscriptions",
+          },
+        ],
   };
 }
 

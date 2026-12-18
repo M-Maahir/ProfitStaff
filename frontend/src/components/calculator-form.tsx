@@ -213,7 +213,7 @@ const SOLVE_OPTIONS: { value: SolveFor; label: string; hint: string }[] = [
   },
   {
     value: "pay",
-    label: "Client named the rate",
+    label: "Client named the pay",
     hint: "The client named a rate. Your margin and expenses set how much you can pay the employee, and the profit or loss on that pay.",
   },
   {
@@ -247,7 +247,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
   const solvingBillRate = solveFor === "bill_rate";
 
   const fillRandomly = () => {
-    const values = randomFormValues();
+    const values = { ...randomFormValues(), solve_for: solveFor };
     reset(values);
     onSubmit(values);
   };
