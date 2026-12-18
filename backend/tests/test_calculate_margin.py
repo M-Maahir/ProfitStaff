@@ -281,6 +281,450 @@ def test_full_flat_payload_with_health_immigration_and_additional_expenses(
     assert supplemental["employer_monthly_total"] == 1201.53
 
 
+def test_immigration_expenses_follow_selected_visa(client: TestClient) -> None:
+    shared = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "immigration": {
+            "h1b_filing": {
+                "amount": 1710,
+                "frequency": "one_time",
+                "amortize_over_months": 12,
+                "paid_by": "employer",
+            },
+            "h1b_premium": {
+                "amount": 1200,
+                "frequency": "one_time",
+                "amortize_over_months": 12,
+                "paid_by": "employer",
+            },
+            "opt": {"amount": 410, "frequency": "one_time", "paid_by": "employer"},
+            "stem_opt": {"amount": 410, "frequency": "one_time", "paid_by": "employer"},
+            "tn": {"amount": 500, "frequency": "one_time", "paid_by": "employer"},
+            "ead": {"amount": 410, "frequency": "one_time", "paid_by": "employer"},
+            "perm": {
+                "amount": 3600,
+                "frequency": "one_time",
+                "amortize_over_months": 36,
+                "paid_by": "employer",
+            },
+        },
+    }
+
+    def immigration_employer(visa: str) -> float:
+        response = client.post(
+            "/api/v1/calculate-margin",
+            json={**shared, "employment": {"visa_type": visa}},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["monthly"]["supplemental_expense_breakdown"]["immigration"][
+            "employer"
+        ]
+
+    # 1710/12 + 1200/12 + 3600/36
+    assert immigration_employer("H1B") == 342.5
+    # Unamortized one-time OPT amount only. H-1B and PERM amounts are ignored.
+    assert immigration_employer("OPT") == 410.0
+    assert immigration_employer("STEM OPT") == 410.0
+    assert immigration_employer("TN") == 500.0
+    assert immigration_employer("H4 EAD") == 410.0
+    assert immigration_employer("CPT") == 0.0
+    assert immigration_employer("US Citizen") == 0.0
+    assert immigration_employer("Green Card") == 0.0
+    assert immigration_employer("1099") == 0.0
+    assert immigration_employer("C2C") == 0.0
+
+
+def test_h1_transfer_uses_h1b_payroll_and_only_transfer_expenses(
+    client: TestClient,
+) -> None:
+    immigration = {
+        "h1b_filing": {
+            "amount": 1200,
+            "frequency": "one_time",
+            "amortize_over_months": 12,
+            "paid_by": "employer",
+        },
+        "h1_transfer_filing": {
+            "amount": 1200,
+            "frequency": "one_time",
+            "amortize_over_months": 12,
+            "paid_by": "employer",
+        },
+        "h1_transfer_attorney": {
+            "amount": 600,
+            "frequency": "one_time",
+            "paid_by": "employer",
+        },
+        "h1_transfer_premium": {
+            "amount": 2805,
+            "frequency": "one_time",
+            "amortize_over_months": 12,
+            "paid_by": "employer",
+        },
+        "h1_transfer_h4": {"amount": 470, "frequency": "one_time", "paid_by": "employee"},
+        "h1_transfer_ead": {"amount": 410, "frequency": "one_time", "paid_by": "employer"},
+    }
+    base = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "immigration": immigration,
+    }
+
+    transfer = client.post(
+        "/api/v1/calculate-margin",
+        json={**base, "employment": {"visa_type": "H1 Transfer"}},
+    )
+    assert transfer.status_code == 200, transfer.text
+    transfer_body = transfer.json()
+    assert transfer_body["monthly"]["expense_breakdown"]["fica"] == 892.5
+    supplemental = transfer_body["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    # 1200/12 + 600 + 2805/12 + 410. H-1B filing is ignored. H-4 is employee-paid.
+    assert supplemental == {"employer": 1343.75, "employee": 470.0, "client": 0.0}
+
+    without_premium = {
+        **base,
+        "immigration": {key: value for key, value in immigration.items() if key != "h1_transfer_premium"},
+        "employment": {"visa_type": "H1 Transfer"},
+    }
+    no_premium = client.post("/api/v1/calculate-margin", json=without_premium)
+    assert no_premium.status_code == 200, no_premium.text
+    assert no_premium.json()["monthly"]["supplemental_expense_breakdown"]["immigration"][
+        "employer"
+    ] == 1110.0
+
+    h1b = client.post(
+        "/api/v1/calculate-margin",
+        json={**base, "employment": {"visa_type": "H1B"}},
+    )
+    assert h1b.status_code == 200, h1b.text
+    assert h1b.json()["monthly"]["supplemental_expense_breakdown"]["immigration"] == {
+        "employer": 100.0,
+        "employee": 0.0,
+        "client": 0.0,
+    }
+
+
+def test_attorney_fees_follow_their_visa(client: TestClient) -> None:
+    immigration = {
+        "h1b_attorney": {
+            "amount": 1200,
+            "frequency": "one_time",
+            "amortize_over_months": 12,
+            "paid_by": "employer",
+        },
+        "h4_attorney": {"amount": 500, "frequency": "one_time", "paid_by": "employee"},
+        "ead_attorney": {"amount": 410, "frequency": "one_time", "paid_by": "employer"},
+        "h1_transfer_attorney": {
+            "amount": 900,
+            "frequency": "one_time",
+            "paid_by": "employer",
+        },
+        "h1_transfer_h4_attorney": {
+            "amount": 300,
+            "frequency": "one_time",
+            "paid_by": "employee",
+        },
+        "h1_transfer_ead_attorney": {
+            "amount": 200,
+            "frequency": "one_time",
+            "paid_by": "employer",
+        },
+    }
+    base = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "immigration": immigration,
+    }
+
+    def immigration_costs(visa: str) -> dict:
+        response = client.post(
+            "/api/v1/calculate-margin",
+            json={**base, "employment": {"visa_type": visa}},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["monthly"]["supplemental_expense_breakdown"]["immigration"]
+
+    assert immigration_costs("H1B") == {"employer": 100.0, "employee": 500.0, "client": 0.0}
+    assert immigration_costs("H4 EAD") == {"employer": 410.0, "employee": 500.0, "client": 0.0}
+    assert immigration_costs("H1 Transfer") == {"employer": 1100.0, "employee": 300.0, "client": 0.0}
+    assert immigration_costs("OPT") == {"employer": 0.0, "employee": 0.0, "client": 0.0}
+
+
+def test_h1_transfer_additional_h4s_are_separate_from_h1b(client: TestClient) -> None:
+    base = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "immigration": {
+            "additional_h4s": [
+                {"label": "H1B child", "amount": 470, "frequency": "one_time", "paid_by": "employer"}
+            ],
+            "h1_transfer_additional_h4s": [
+                {"label": "Transfer child", "amount": 250, "frequency": "one_time", "paid_by": "employer"},
+                {"label": "Transfer spouse fee", "amount": 300, "frequency": "one_time", "paid_by": "employee"},
+            ],
+            "h1_transfer_ead": {"amount": 410, "frequency": "one_time", "paid_by": "employer"},
+        },
+    }
+
+    def employer_immigration(visa: str) -> float:
+        response = client.post(
+            "/api/v1/calculate-margin",
+            json={**base, "employment": {"visa_type": visa}},
+        )
+        assert response.status_code == 200, response.text
+        costs = response.json()["monthly"]["supplemental_expense_breakdown"]["immigration"]
+        return costs["employer"]
+
+    assert employer_immigration("H1B") == 470.0
+    assert employer_immigration("H1 Transfer") == 660.0
+    assert employer_immigration("OPT") == 0.0
+
+
+def _employer_cost_before_financing_payload(pay_type: str) -> dict:
+    compensation = (
+        {"pay_type": "salaried", "annual_salary": 120000}
+        if pay_type == "salaried"
+        else {
+            "pay_type": "hourly",
+            "hourly_pay_rate": 62.5,
+            "monthly_paid_hours": 160,
+        }
+    )
+    return {
+        "compensation": compensation,
+        "billing": {
+            "bill_rate": 100,
+            "monthly_billable_hours": 160,
+            "net_term_days": 60,
+            "annual_interest_rate": 7.6,
+        },
+        "employment": {"visa_type": "1099"},
+    }
+
+
+@pytest.mark.parametrize("pay_type", ["salaried", "hourly"])
+def test_financing_cost_example(client: TestClient, pay_type: str) -> None:
+    response = client.post(
+        "/api/v1/calculate-margin",
+        json=_employer_cost_before_financing_payload(pay_type),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    breakdown = body["monthly"]["expense_breakdown"]
+    pre_financing = round(
+        sum(amount for name, amount in breakdown.items() if name != "financing"),
+        2,
+    )
+    assert pre_financing == 10000.0
+    assert body["financing"]["net_term_days"] == 60
+    assert body["financing"]["annual_interest_rate"] == 7.6
+    assert body["financing"]["monthly_cost"] == 124.93
+    assert body["financing"]["annual_cost"] == 1499.18
+    assert breakdown["financing"] == 124.93
+    assert body["monthly"]["total_cost"] == 10124.93
+    assert body["annual"]["total_cost"] == 121499.18
+    assert body["monthly"]["profit"] == 5875.07
+    assert body["hourly"]["total_cost"] == 63.28
+    assert body["status"] == "profitable"
+
+
+def test_zero_financing_preserves_existing_cost(client: TestClient, excel_example: dict) -> None:
+    baseline = client.post("/api/v1/calculate-margin", json=excel_example["request"])
+    assert baseline.status_code == 200
+    for billing_override in (
+        {"net_term_days": 0, "annual_interest_rate": 7.6},
+        {"net_term_days": 60, "annual_interest_rate": 0},
+    ):
+        payload = {
+            "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+            "billing": {
+                "bill_rate": 110,
+                "monthly_billable_hours": 160,
+                **billing_override,
+            },
+            "employment": {"visa_type": "H1B"},
+            "expenses": excel_example["request"].get("expenses", {}),
+        }
+        response = client.post("/api/v1/calculate-margin", json=payload)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["monthly"]["total_cost"] == baseline.json()["monthly"]["total_cost"]
+        assert body["financing"]["monthly_cost"] == 0.0
+        assert body["financing"]["annual_cost"] == 0.0
+        assert body["monthly"]["expense_breakdown"]["financing"] == 0.0
+        assert body["break_even"]["hourly_billing_rate"] == baseline.json()["break_even"]["hourly_billing_rate"]
+
+
+def test_omitted_financing_fields_stay_backward_compatible(
+    client: TestClient, excel_example: dict
+) -> None:
+    response = client.post("/api/v1/calculate-margin", json=excel_example["request"])
+    assert response.status_code == 200
+    body = response.json()
+    assert body["financing"]["net_term_days"] == 0
+    assert body["financing"]["monthly_cost"] == 0.0
+    assert body["monthly"]["total_cost"] == excel_example["expected"]["monthly"]["total_cost"]
+
+
+def test_break_even_applies_financing_to_commissions(client: TestClient) -> None:
+    payload = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {
+            "bill_rate": 110,
+            "monthly_billable_hours": 160,
+            "net_term_days": 60,
+            "annual_interest_rate": 7.6,
+        },
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "commission": {
+            "recruiter_percentage": 0.05,
+            "sales_percentage": 0.05,
+            "vms_percentage": 0.0,
+        },
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    base_monthly = (
+        (140000 / 12) * (1 + 0.0765)
+        + 700
+        + 0.006 * 160
+        + 0.027 * 160
+        + 0.35 * 160
+        + 0.5 * 160
+    )
+    factor = 0.076 * 60 / 365
+    non_commission_per_hour = base_monthly / 160
+    expected = non_commission_per_hour * (1 + factor) / (1 - 0.10 * (1 + factor))
+    assert body["break_even"]["hourly_billing_rate"] == round(expected, 2)
+    # The previous formula, which finances only non-commission cost, is lower.
+    previous_formula = non_commission_per_hour * (1 + factor) / 0.90
+    assert body["break_even"]["hourly_billing_rate"] != round(previous_formula, 2)
+
+    exact = dict(payload)
+    exact["billing"] = {**payload["billing"], "bill_rate": expected}
+    settled = client.post("/api/v1/calculate-margin", json=exact)
+    assert settled.status_code == 200
+    assert abs(settled.json()["monthly"]["profit"]) < 0.02
+
+
+def test_break_even_is_absent_when_financed_commissions_cannot_be_covered(
+    client: TestClient,
+) -> None:
+    payload = {
+        "compensation": {"pay_type": "hourly", "hourly_pay_rate": 50, "monthly_paid_hours": 160},
+        "billing": {
+            "bill_rate": 80,
+            "monthly_billable_hours": 160,
+            "net_term_days": 90,
+            "annual_interest_rate": 7.6,
+        },
+        "employment": {"visa_type": "C2C"},
+        "commission": {"recruiter_percentage": 0.99},
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["break_even"]["hourly_billing_rate"] is None
+
+
+@pytest.mark.parametrize(
+    "billing",
+    [
+        {"bill_rate": 110, "monthly_billable_hours": 160, "net_term_days": -1},
+        {"bill_rate": 110, "monthly_billable_hours": 160, "net_term_days": 15.5},
+        {"bill_rate": 110, "monthly_billable_hours": 160, "annual_interest_rate": -1},
+    ],
+)
+def test_financing_inputs_are_rejected(client: TestClient, billing: dict) -> None:
+    response = client.post(
+        "/api/v1/calculate-margin",
+        json={
+            "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+            "billing": billing,
+            "employment": {"visa_type": "H1B"},
+        },
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("pay_type", ["salaried", "hourly"])
+def test_target_margin_solves_billing_rate(client: TestClient, pay_type: str) -> None:
+    payload = _employer_cost_before_financing_payload(pay_type)
+    payload["billing"]["net_term_days"] = 0
+    payload["billing"]["bill_rate"] = 50
+    payload["target_margin_percentage"] = 25
+
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["bill_rate"] == round(10000 / 0.75 / 160, 2)
+    assert body["monthly"]["revenue"] == round(body["bill_rate"] * 160, 2)
+    assert body["monthly"]["margin_percentage"] == 25.0
+    assert body["monthly"]["gross_pay"] == 10000.0
+
+
+def test_target_margin_includes_commissions_and_financing(client: TestClient) -> None:
+    payload = _employer_cost_before_financing_payload("salaried")
+    payload["billing"]["bill_rate"] = 40
+    payload["commission"] = {
+        "recruiter_percentage": 0.05,
+        "sales_percentage": 0.05,
+        "vms_percentage": 0.0,
+    }
+    payload["target_margin_percentage"] = 20
+
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    factor = 0.076 * 60 / 365
+    revenue = (1 + factor) * 10000 / (1 - 0.20 - (1 + factor) * 0.10)
+    assert body["bill_rate"] == round(revenue / 160, 2)
+    assert body["monthly"]["margin_percentage"] == pytest.approx(20.0, abs=0.01)
+    assert body["monthly"]["expense_breakdown"]["recruiter"] > 0
+    assert body["financing"]["monthly_cost"] > 0
+
+
+def test_unchanged_request_still_uses_submitted_billing_rate(
+    client: TestClient, excel_example: dict
+) -> None:
+    response = client.post("/api/v1/calculate-margin", json=excel_example["request"])
+    assert response.status_code == 200
+    body = response.json()
+    assert body["bill_rate"] == 110
+    assert body["monthly"]["margin_percentage"] == excel_example["expected"]["monthly"]["margin_percentage"]
+
+
+def test_unachievable_target_margin_is_rejected(client: TestClient) -> None:
+    payload = _employer_cost_before_financing_payload("hourly")
+    payload["target_margin_percentage"] = 100
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 422
+    assert "cannot be reached" in response.json()["detail"]
+
+    payload["billing"]["monthly_billable_hours"] = 0
+    payload["target_margin_percentage"] = 10
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize(
     "missing_field_payload",
     [
@@ -304,174 +748,283 @@ def test_missing_required_compensation_fields(
     assert response.status_code == 422
 
 
-def test_shared_health_split_and_attorney_fee(client: TestClient) -> None:
-    payload = {
-        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
-        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
+def _split_payload(pay_type: str, immigration: dict, visa_type: str = "H1B") -> dict:
+    compensation = (
+        {"pay_type": "hourly", "hourly_pay_rate": 62.5, "monthly_paid_hours": 160}
+        if pay_type == "hourly"
+        else {"pay_type": "salaried", "annual_salary": 120000}
+    )
+    return {
+        "compensation": compensation,
+        "billing": {
+            "bill_rate": 100,
+            "monthly_billable_hours": 160,
+            "net_term_days": 0,
+            "annual_interest_rate": 7.6,
+        },
+        "employment": {"visa_type": visa_type},
         "expenses": {
-            "monthly_insurance": 700,
-            "workers_comp_per_hour": 0.35,
-            "admin_per_hour": 0.5,
+            "monthly_insurance": 0,
+            "workers_comp_per_hour": 0,
+            "pto_per_hour": 0,
+            "retirement_per_hour": 0,
+            "admin_per_hour": 0,
+            "visa_expense_per_hour": 0,
         },
-        "health": {
-            "general": {
-                "monthly_amount": 500,
-                "paid_by": "shared",
-                "employer_share": 0.8,
-                "employee_share": 0.2,
-                "client_share": 0,
-            }
+        "commission": {
+            "recruiter_percentage": 0,
+            "sales_percentage": 0,
+            "vms_percentage": 0,
         },
-        "immigration": {
-            "perm": {
-                "amount": 4000,
-                "attorney_fee": 3200,
-                "frequency": "one_time",
-                "amortize_over_months": 36,
-                "paid_by": "employer",
-            }
-        },
+        "immigration": immigration,
     }
+
+
+def _post(client: TestClient, payload: dict) -> dict:
     response = client.post("/api/v1/calculate-margin", json=payload)
     assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("pay_type", ["hourly", "salaried"])
+def test_immigration_allocation_uses_only_employer_share(client: TestClient, pay_type: str) -> None:
+    employer_only = _post(
+        client,
+        _split_payload(
+            pay_type,
+            {"h1b_filing": {"amount": 1400, "frequency": "monthly", "paid_by": "employer"}},
+        ),
+    )
+    split = _post(
+        client,
+        _split_payload(
+            pay_type,
+            {
+                "h1b_filing": {
+                    "amount": 2000,
+                    "frequency": "monthly",
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employee", "percentage": 30},
+                        {"payer": "employer", "percentage": 70},
+                    ],
+                }
+            },
+        ),
+    )
+    shares = split["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    assert shares["employee"] == 600
+    assert shares["employer"] == 1400
+    assert shares["client"] == 0
+    assert split["monthly"]["expense_breakdown"]["immigration"] == 1400
+    assert split["monthly"]["total_cost"] == employer_only["monthly"]["total_cost"]
+    assert split["monthly"]["revenue"] == 16000
+    assert split["monthly"]["revenue"] == employer_only["monthly"]["revenue"]
+
+
+def test_immigration_allocation_employer_client_and_three_way(client: TestClient) -> None:
+    employer_client = _post(
+        client,
+        _split_payload(
+            "salaried",
+            {
+                "h1b_attorney": {
+                    "amount": 1000,
+                    "frequency": "monthly",
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employer", "percentage": 60},
+                        {"payer": "client", "percentage": 40},
+                    ],
+                }
+            },
+        ),
+    )
+    shares = employer_client["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    assert shares == {"employer": 600, "employee": 0, "client": 400}
+    assert employer_client["monthly"]["revenue"] == 16000
+
+    employer_only = _post(
+        client,
+        _split_payload(
+            "salaried",
+            {"h1b_attorney": {"amount": 500, "frequency": "monthly", "paid_by": "employer"}},
+        ),
+    )
+    three_way = _post(
+        client,
+        _split_payload(
+            "salaried",
+            {
+                "perm": {
+                    "amount": 1000,
+                    "frequency": "monthly",
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employee", "percentage": 20},
+                        {"payer": "employer", "percentage": 50},
+                        {"payer": "client", "percentage": 30},
+                    ],
+                }
+            },
+        ),
+    )
+    shares = three_way["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    assert shares == {"employer": 500, "employee": 200, "client": 300}
+    assert three_way["monthly"]["total_cost"] == employer_only["monthly"]["total_cost"]
+    assert three_way["monthly"]["revenue"] == employer_only["monthly"]["revenue"]
+
+
+def test_single_payer_and_amortized_allocation(client: TestClient) -> None:
+    for payer, amount in (("employee", 470), ("employer", 780), ("client", 2500)):
+        body = _post(
+            client,
+            _split_payload(
+                "hourly",
+                {"h4": {"amount": amount, "frequency": "monthly", "paid_by": payer}},
+            ),
+        )
+        shares = body["monthly"]["supplemental_expense_breakdown"]["immigration"]
+        assert shares[payer] == amount
+        assert body["monthly"]["expense_breakdown"]["immigration"] == (amount if payer == "employer" else 0)
+
+    amortized = _post(
+        client,
+        _split_payload(
+            "hourly",
+            {
+                "h1b_filing": {
+                    "amount": 1200,
+                    "frequency": "one_time",
+                    "amortize_over_months": 12,
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employer", "percentage": 50},
+                        {"payer": "employee", "percentage": 50},
+                    ],
+                }
+            },
+        ),
+    )
+    shares = amortized["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    assert shares["employer"] == 50
+    assert shares["employee"] == 50
+    assert amortized["monthly"]["expense_breakdown"]["immigration"] == 50
+
+
+def test_hidden_visa_expenses_and_invalid_allocations_are_excluded(client: TestClient) -> None:
+    hidden = _post(
+        client,
+        _split_payload(
+            "salaried",
+            {
+                "h1b_filing": {
+                    "amount": 2000,
+                    "frequency": "monthly",
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employer", "percentage": 70},
+                        {"payer": "employee", "percentage": 30},
+                    ],
+                },
+                "opt": {"amount": 410, "frequency": "monthly", "paid_by": "employer"},
+            },
+            visa_type="OPT",
+        ),
+    )
+    shares = hidden["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    assert shares == {"employer": 410, "employee": 0, "client": 0}
+
+    for allocations in (
+        [
+            {"payer": "employee", "percentage": 40},
+            {"payer": "employer", "percentage": 40},
+        ],
+        [
+            {"payer": "employer", "percentage": 70},
+            {"payer": "client", "percentage": 50},
+        ],
+        [{"payer": "employer", "percentage": 0}],
+        [
+            {"payer": "employer", "percentage": 110},
+            {"payer": "employee", "percentage": -10},
+        ],
+        [],
+        [
+            {"payer": "employer", "percentage": 50},
+            {"payer": "employer", "percentage": 50},
+        ],
+    ):
+        response = client.post(
+            "/api/v1/calculate-margin",
+            json=_split_payload(
+                "hourly",
+                {
+                    "tn": {
+                        "amount": 500,
+                        "frequency": "monthly",
+                        "paid_by": "employer",
+                        "allocations": allocations,
+                    }
+                },
+                visa_type="TN",
+            ),
+        )
+        assert response.status_code == 422, allocations
+
+
+def test_omitted_payroll_rates_match_the_visa_table(client: TestClient, excel_example: dict) -> None:
+    baseline = client.post("/api/v1/calculate-margin", json=excel_example["request"])
+    explicit = client.post(
+        "/api/v1/calculate-margin",
+        json={**excel_example["request"], "payroll_rates": {}},
+    )
+    assert baseline.status_code == 200
+    assert explicit.json() == baseline.json()
+
+
+def test_payroll_rate_override_replaces_only_the_supplied_rate(
+    client: TestClient, excel_example: dict
+) -> None:
+    baseline = client.post("/api/v1/calculate-margin", json=excel_example["request"]).json()
+    payload = {
+        **excel_example["request"],
+        "payroll_rates": {"fica_rate": 0.1},
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200
     body = response.json()
-    supplemental = body["monthly"]["supplemental_expense_breakdown"]
-    assert supplemental["health"] == {"employer": 400.0, "employee": 100.0, "client": 0.0}
-    assert supplemental["immigration"]["employer"] == 200.0
-    assert body["monthly"]["expense_breakdown"]["health"] == 400.0
-    assert body["monthly"]["expense_breakdown"]["immigration"] == 200.0
+    expected_fica = baseline["monthly"]["expense_breakdown"]["fica"] * (0.1 / 0.0765)
+    assert body["monthly"]["expense_breakdown"]["fica"] == pytest.approx(expected_fica, abs=0.01)
+    assert body["monthly"]["expense_breakdown"]["futa"] == baseline["monthly"]["expense_breakdown"]["futa"]
+    assert body["monthly"]["expense_breakdown"]["suta"] == baseline["monthly"]["expense_breakdown"]["suta"]
+    assert body["monthly"]["revenue"] == baseline["monthly"]["revenue"]
 
 
-def test_shared_shares_must_sum_to_one(client: TestClient) -> None:
+def test_opt_fica_exemption_remains_without_an_override(client: TestClient) -> None:
     payload = {
         "compensation": {"pay_type": "salaried", "annual_salary": 140000},
         "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
-        "health": {
-            "general": {
-                "monthly_amount": 500,
-                "paid_by": "shared",
-                "employer_share": 0.5,
-                "employee_share": 0.2,
-                "client_share": 0,
-            }
-        },
+        "employment": {"visa_type": "OPT"},
+        "expenses": {"monthly_insurance": 700},
     }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200
+    assert response.json()["monthly"]["expense_breakdown"]["fica"] == 0.0
+
+
+def test_negative_payroll_rate_is_rejected(client: TestClient, excel_example: dict) -> None:
+    payload = {**excel_example["request"], "payroll_rates": {"futa_per_hour": -0.01}}
     response = client.post("/api/v1/calculate-margin", json=payload)
     assert response.status_code == 422
 
 
-def test_net_term_interest_and_desired_margin(client: TestClient) -> None:
-    payload = {
-        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
-        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
-        "expenses": {
-            "monthly_insurance": 700,
-            "workers_comp_per_hour": 0.35,
-            "admin_per_hour": 0.5,
-        },
-        "net_term_days": 30,
-        "interest_rate": 0.12,
-        "desired_employer_margin": 0.20,
-    }
-    response = client.post("/api/v1/calculate-margin", json=payload)
-    assert response.status_code == 200, response.text
-    body = response.json()
-    financing_rate = 0.12 * 30 / 365
-    expected_financing = round(17600 * financing_rate, 2)
-    assert body["financing"]["monthly_cost"] == expected_financing
-    assert body["monthly"]["expense_breakdown"]["financing"] == expected_financing
-    assert body["monthly"]["total_cost"] == round(13400.45 + 17600 * financing_rate, 2)
-    # Non-commission cost/hr stays 83.75279...; financing is a percent of the bill rate.
-    expected_break_even = round(83.75279166666667 / (1 - financing_rate), 2)
-    assert body["break_even"]["hourly_billing_rate"] == expected_break_even
-    expected_target = round(83.75279166666667 / (1 - financing_rate - 0.20), 2)
-    assert body["target"]["hourly_billing_rate"] == expected_target
-    assert body["target"]["desired_employer_margin"] == 0.20
-
-
-def test_solve_required_bill_rate_from_salary(client: TestClient) -> None:
-    payload = {
-        "solve_for": "bill_rate",
-        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
-        "billing": {"monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
-        "expenses": {
-            "monthly_insurance": 700,
-            "workers_comp_per_hour": 0.35,
-            "admin_per_hour": 0.5,
-        },
-        "desired_employer_margin": 0.20,
-    }
-    response = client.post("/api/v1/calculate-margin", json=payload)
-    assert response.status_code == 200, response.text
-    body = response.json()
-    required_rate = body["solve"]["required_hourly_billing_rate"]
-    expected_rate = round(83.75279166666667 / 0.80, 2)
-    assert body["solve"]["solve_for"] == "bill_rate"
-    assert body["solve"]["feasible"] is True
-    assert required_rate == expected_rate
-    assert body["target"]["hourly_billing_rate"] == expected_rate
-    assert body["monthly"]["margin_percentage"] == pytest.approx(20.0, abs=0.05)
-
-
-def test_solve_max_pay_from_bill_rate(client: TestClient) -> None:
-    payload = {
-        "solve_for": "pay",
-        "pay_type": "hourly",
-        "monthly_paid_hours": 160,
-        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
-        "expenses": {
-            "monthly_insurance": 700,
-            "workers_comp_per_hour": 0.35,
-            "admin_per_hour": 0.5,
-        },
-        "desired_employer_margin": 0.20,
-    }
-    response = client.post("/api/v1/calculate-margin", json=payload)
-    assert response.status_code == 200, response.text
-    body = response.json()
-    burden = 0.006 + 0.027 + 0.35 + 0.50 + 700 / 160
-    expected_effective = (110 * 0.80 - burden) / 1.0765
-    expected_hourly = round(expected_effective, 2)
-    expected_salary = round(expected_effective * 160 * 12, 2)
-    assert body["solve"]["solve_for"] == "pay"
-    assert body["solve"]["feasible"] is True
-    assert body["solve"]["max_hourly_pay_rate"] == expected_hourly
-    assert body["solve"]["max_annual_salary"] == expected_salary
-    assert body["hourly"]["standard_pay_cost"] == expected_hourly
-    assert body["monthly"]["margin_percentage"] == pytest.approx(20.0, abs=0.05)
-
-
-def test_margin_mode_also_reports_max_pay(client: TestClient) -> None:
-    payload = {
-        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
-        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
-        "expenses": {
-            "monthly_insurance": 700,
-            "workers_comp_per_hour": 0.35,
-            "admin_per_hour": 0.5,
-        },
-        "desired_employer_margin": 0.20,
-    }
-    response = client.post("/api/v1/calculate-margin", json=payload)
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["solve"]["solve_for"] == "margin"
-    assert body["solve"]["max_annual_salary"] > 140000
-    assert body["solve"]["required_hourly_billing_rate"] == body["target"]["hourly_billing_rate"]
-
-
-def test_solve_pay_requires_bill_rate(client: TestClient) -> None:
-    payload = {
-        "solve_for": "pay",
-        "pay_type": "salaried",
-        "billing": {"monthly_billable_hours": 160},
-        "employment": {"visa_type": "H1B"},
-    }
-    response = client.post("/api/v1/calculate-margin", json=payload)
-    assert response.status_code == 422
+def test_calculation_defaults_come_from_configuration(client: TestClient) -> None:
+    response = client.get("/api/v1/calculation-defaults")
+    assert response.status_code == 200
+    rates = response.json()["visa_payroll_rates"]
+    assert rates["H1B"] == {"fica_rate": 0.0765, "futa_per_hour": 0.006, "suta_per_hour": 0.027}
+    assert rates["H1 Transfer"] == rates["H1B"]
+    assert rates["OPT"]["fica_rate"] == 0.0
+    assert rates["OPT"]["futa_per_hour"] == 0.006
+    assert rates["1099"] == {"fica_rate": 0.0, "futa_per_hour": 0.0, "suta_per_hour": 0.0}

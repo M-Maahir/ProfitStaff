@@ -2,16 +2,14 @@
 
 from dataclasses import dataclass
 
-from app.domain.visa_rates import get_visa_rates
+from app.domain.visa_rates import VisaPayrollRates, get_visa_rates
 from app.schemas.request import (
     AdditionalExpenseInput,
     CommissionInput,
     ExpensesInput,
-    HealthBenefitInput,
     HealthInput,
     ImmigrationExpenseInput,
     ImmigrationInput,
-    PayerSplitInput,
 )
 from app.schemas.response import ExpenseBreakdown, PayerCostBreakdown, SupplementalExpenseBreakdown
 
@@ -37,52 +35,107 @@ def _monthly_amount(amount: float, frequency: str, amortize_over_months: int | N
     return amount / (amortize_over_months or 1)
 
 
-def _payer_shares(split: PayerSplitInput) -> dict[str, float]:
-    if split.paid_by == "employer":
-        return {"employer": 1.0, "employee": 0.0, "client": 0.0}
-    if split.paid_by == "employee":
-        return {"employer": 0.0, "employee": 1.0, "client": 0.0}
-    if split.paid_by == "client":
-        return {"employer": 0.0, "employee": 0.0, "client": 1.0}
-    return {
-        "employer": split.employer_share,
-        "employee": split.employee_share,
-        "client": split.client_share,
-    }
-
-
-def _payer_breakdown(items: list[tuple[float, PayerSplitInput]]) -> PayerCostBreakdown:
+def _payer_breakdown(items: list[tuple[float, str]]) -> PayerCostBreakdown:
     totals = {"employer": 0.0, "employee": 0.0, "client": 0.0}
-    for amount, split in items:
-        for payer, share in _payer_shares(split).items():
-            totals[payer] += amount * share
+    for amount, payer in items:
+        totals[payer] += amount
     return PayerCostBreakdown(**totals)
 
 
-def _immigration_monthly(item: ImmigrationExpenseInput) -> float:
-    filing = _monthly_amount(item.amount, item.frequency, item.amortize_over_months)
-    attorney = _monthly_amount(item.attorney_fee, item.frequency, item.amortize_over_months)
-    return filing + attorney
+def _allocated_items(monthly: float, item: ImmigrationExpenseInput) -> list[tuple[float, str]]:
+    """Split an already monthly amount. A missing allocation is 100% paid_by."""
+    if item.allocations:
+        return [
+            (monthly * share.percentage / 100.0, share.payer) for share in item.allocations
+        ]
+    return [(monthly, item.paid_by)]
+
+
+# Fields kept for a visa. Other classifications have no immigration expenses.
+_IMMIGRATION_FIELDS_BY_VISA: dict[str, frozenset[str]] = {
+    "H1B": frozenset(
+        {"h1b_filing", "h1b_attorney", "h1b_premium", "h4", "h4_attorney", "additional_h4s", "perm", "i140"}
+    ),
+    "OPT": frozenset({"opt"}),
+    "STEM OPT": frozenset({"stem_opt"}),
+    "H4 EAD": frozenset({"h4", "h4_attorney", "ead", "ead_attorney"}),
+    "TN": frozenset({"tn"}),
+    "H1 Transfer": frozenset(
+        {
+            "h1_transfer_filing",
+            "h1_transfer_attorney",
+            "h1_transfer_premium",
+            "h1_transfer_h4",
+            "h1_transfer_h4_attorney",
+            "h1_transfer_ead",
+            "h1_transfer_ead_attorney",
+            "h1_transfer_additional_h4s",
+        }
+    ),
+}
+_SINGLE_IMMIGRATION_FIELDS = (
+    "h1b_filing",
+    "h1b_attorney",
+    "h1b_premium",
+    "h4",
+    "h4_attorney",
+    "ead",
+    "ead_attorney",
+    "opt",
+    "stem_opt",
+    "tn",
+    "perm",
+    "i140",
+    "h1_transfer_filing",
+    "h1_transfer_attorney",
+    "h1_transfer_premium",
+    "h1_transfer_h4",
+    "h1_transfer_h4_attorney",
+    "h1_transfer_ead",
+    "h1_transfer_ead_attorney",
+)
+
+
+def applicable_immigration_entries(
+    visa_type: str,
+    immigration: ImmigrationInput,
+) -> list[ImmigrationExpenseInput]:
+    """Return only immigration expenses that apply to the selected visa."""
+    allowed = _IMMIGRATION_FIELDS_BY_VISA.get(visa_type, frozenset())
+    entries = [
+        entry
+        for name in _SINGLE_IMMIGRATION_FIELDS
+        if name in allowed and (entry := getattr(immigration, name)) is not None
+    ]
+    if "additional_h4s" in allowed:
+        entries.extend(immigration.additional_h4s)
+    if "h1_transfer_additional_h4s" in allowed:
+        entries.extend(immigration.h1_transfer_additional_h4s)
+    return entries
 
 
 def calculate_supplemental_expenses(
     health: HealthInput,
     immigration: ImmigrationInput,
     additional_expenses: list[AdditionalExpenseInput],
+    visa_type: str,
 ) -> SupplementalExpenseBreakdown:
-    health_items: list[tuple[float, HealthBenefitInput]] = [
-        (benefit.monthly_amount, benefit)
+    health_items = [
+        (benefit.monthly_amount, benefit.paid_by)
         for benefit in (health.general, health.dental, health.eye)
         if benefit is not None
     ]
-    immigration_entries: list[ImmigrationExpenseInput] = [
-        entry
-        for entry in (immigration.h1b_premium, immigration.h4, immigration.perm, immigration.i140)
-        if entry is not None
-    ] + immigration.additional_h4s
-    immigration_items = [(_immigration_monthly(item), item) for item in immigration_entries]
+    immigration_entries = applicable_immigration_entries(visa_type, immigration)
+    immigration_items = [
+        share
+        for item in immigration_entries
+        for share in _allocated_items(
+            _monthly_amount(item.amount, item.frequency, item.amortize_over_months),
+            item,
+        )
+    ]
     additional_items = [
-        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item)
+        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item.paid_by)
         for item in additional_expenses
     ]
     health_costs = _payer_breakdown(health_items)
@@ -105,6 +158,7 @@ def calculate_expenses(
     bill_rate: float,
     monthly_billable_hours: float,
     visa_type: str,
+    payroll_rates: VisaPayrollRates | None = None,
     expenses: ExpensesInput,
     commission: CommissionInput,
     health: HealthInput,
@@ -117,8 +171,10 @@ def calculate_expenses(
     FICA on gross pay, and monthly insurance. Per-hour costs (FUTA, SUTA,
     workers comp, admin, etc.) are dropped, matching Excel B30 fallback.
     """
-    rates = get_visa_rates(visa_type)
-    supplemental = calculate_supplemental_expenses(health, immigration, additional_expenses)
+    rates = payroll_rates or get_visa_rates(visa_type)
+    supplemental = calculate_supplemental_expenses(
+        health, immigration, additional_expenses, visa_type
+    )
     health_cost = supplemental.health.employer
     immigration_cost = supplemental.immigration.employer
     other_cost = supplemental.additional.employer

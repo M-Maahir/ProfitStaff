@@ -75,37 +75,19 @@ class AnnualMetrics(BaseModel):
     profit: float
 
 
-class BreakEvenMetrics(BaseModel):
-    """Break-even billing rate accounting for revenue commissions and financing."""
-
-    hourly_billing_rate: float | None
-
-
 class FinancingMetrics(BaseModel):
-    """Receivable carrying cost for the client net term."""
+    """Simple-interest financing on employer cost before financing."""
 
     net_term_days: int
-    interest_rate: float
+    annual_interest_rate: float
     monthly_cost: float
+    annual_cost: float
 
 
-class TargetMetrics(BaseModel):
-    """Bill rate required to reach the desired employer margin."""
+class BreakEvenMetrics(BaseModel):
+    """Break-even billing rate accounting for revenue commissions."""
 
-    desired_employer_margin: float
     hourly_billing_rate: float | None
-    met: bool | None
-
-
-class SolveMetrics(BaseModel):
-    """Missing pay or bill rate solved from the desired employer margin."""
-
-    solve_for: Literal["margin", "bill_rate", "pay"]
-    feasible: bool
-    required_hourly_billing_rate: float | None
-    max_hourly_pay_rate: float | None
-    max_annual_salary: float | None
-    max_effective_pay_per_hour: float | None
 
 
 class MarginCalculateResponse(BaseModel):
@@ -113,13 +95,12 @@ class MarginCalculateResponse(BaseModel):
 
     employee_id: str | None = None
     currency: str
+    bill_rate: float
     hourly: HourlyMetrics
     monthly: MonthlyMetrics
     annual: AnnualMetrics
-    break_even: BreakEvenMetrics
     financing: FinancingMetrics
-    target: TargetMetrics
-    solve: SolveMetrics
+    break_even: BreakEvenMetrics
     status: Literal["profitable", "break_even", "loss"]
 
     model_config = {
@@ -178,3 +159,17 @@ class MarginCalculateResponse(BaseModel):
             ]
         }
     }
+
+
+class VisaPayrollRateResponse(BaseModel):
+    """Configured payroll rates for one visa classification."""
+
+    fica_rate: float
+    futa_per_hour: float
+    suta_per_hour: float
+
+
+class CalculationDefaultsResponse(BaseModel):
+    """Payroll rates from calculation_defaults.json, including visa aliases."""
+
+    visa_payroll_rates: dict[str, VisaPayrollRateResponse]

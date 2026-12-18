@@ -24,8 +24,6 @@ def calculate_compensation(request: MarginCalculateRequest) -> CompensationResul
     """
     billable_hours = request.billing.monthly_billable_hours
     compensation = request.compensation
-    if compensation is None:
-        raise ValueError("compensation is required to calculate pay")
 
     if isinstance(compensation, SalariedCompensation):
         monthly_gross = compensation.annual_salary / 12.0

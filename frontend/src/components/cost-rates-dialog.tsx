@@ -132,7 +132,7 @@ export function CostRatesDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/55 p-4 backdrop-blur-sm dark:bg-black/65"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !applying) onClose();
       }}
@@ -141,22 +141,43 @@ export function CostRatesDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="cost-rates-title"
-        className="max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-lg border border-line bg-surface p-4 shadow-none"
+        className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-line bg-background shadow-[0_18px_50px_-12px_rgba(23,43,77,0.45)] dark:border-white/10 dark:bg-[#121a2b] dark:shadow-[0_18px_50px_-12px_rgba(0,0,0,0.65)]"
       >
-        <h2
-          id="cost-rates-title"
-          className="text-[1.125rem] font-semibold uppercase leading-6 text-foreground"
-        >
-          Configure Cost Rates
-        </h2>
-        <p className="mt-1 text-[13px] leading-5 text-muted">
+        <div className="flex shrink-0 items-center justify-between gap-3 bg-primary px-4 py-3">
+          <h2
+            id="cost-rates-title"
+            className="text-[1.125rem] font-semibold uppercase leading-6 text-white"
+          >
+            Configure Cost Rates
+          </h2>
+          <button
+            type="button"
+            aria-label="Close"
+            disabled={applying}
+            onClick={onClose}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4" fill="none">
+              <path
+                d="M4 4l8 8M12 4l-8 8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+        <div className="overflow-y-auto px-4 py-4">
+        <p className="text-[13px] leading-5 text-muted dark:text-white/70">
           Payroll rates start from the selected visa. Expense and commission
           fields match the inputs on the form.
         </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {FIELDS.map((field) => (
             <div key={field.key} className="space-y-1.5">
-              <Label htmlFor={`cost-rate-${field.key}`}>{field.label}</Label>
+              <Label htmlFor={`cost-rate-${field.key}`} className="dark:text-white">
+                {field.label}
+              </Label>
               <Input
                 id={`cost-rate-${field.key}`}
                 type="number"
@@ -164,6 +185,7 @@ export function CostRatesDialog({
                 min={0}
                 max={field.max}
                 step={field.step}
+                className="dark:border-white/15 dark:bg-[#1c2740] dark:text-white"
                 value={Number.isFinite(draft[field.key]) ? draft[field.key] : ""}
                 onChange={(event) => {
                   const raw = event.target.value;
@@ -177,7 +199,8 @@ export function CostRatesDialog({
           ))}
         </div>
         {error ? <p className="mt-3 text-xs text-negative">{error}</p> : null}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 dark:border-white/10">
           <Button
             type="button"
             variant="outline"
