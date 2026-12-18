@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useFieldArray, useForm, type UseFormRegister } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
@@ -27,8 +28,13 @@ import {
 import { cn } from "@/lib/utils";
 
 interface CalculatorFormProps {
-  onSubmit: (values: CalculatorFormValues) => void;
+  onSubmit: (
+    values: CalculatorFormValues,
+    options?: { ignoreTargetMargin?: boolean; fromApply?: boolean },
+  ) => void;
   loading: boolean;
+  solvedBillRate: { rate: number; nonce: number } | null;
+  onRegisterApply?: (apply: () => void) => void;
 }
 
 const selectClass =
@@ -84,7 +90,12 @@ function FrequencyField({
   );
 }
 
-export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
+export function CalculatorForm({
+  onSubmit,
+  loading,
+  solvedBillRate,
+  onRegisterApply,
+}: CalculatorFormProps) {
   const { register, handleSubmit, watch, setValue, reset, control } =
     useForm<CalculatorFormValues>({
       defaultValues: createDefaultFormValues(),
@@ -113,14 +124,31 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
   const dependentH4s =
     dependentH4Key === "h1_transfer_additional_h4s" ? transferAdditionalH4s : additionalH4s;
 
+  useEffect(() => {
+    if (solvedBillRate) {
+      setValue("bill_rate", solvedBillRate.rate);
+    }
+  }, [solvedBillRate, setValue]);
+
+  const onSubmitRef = useRef(onSubmit);
+  onSubmitRef.current = onSubmit;
+
+  useEffect(() => {
+    onRegisterApply?.(() => {
+      void handleSubmit((values) =>
+        onSubmitRef.current(values, { fromApply: true }),
+      )();
+    });
+  }, [handleSubmit, onRegisterApply]);
+
   const fillRandomly = () => {
     const values = randomFormValues();
     reset(values);
-    onSubmit(values);
+    onSubmit(values, { ignoreTargetMargin: true });
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit((values) => onSubmit(values))} className="space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Compensation & billing</CardTitle>

@@ -206,6 +206,7 @@ export interface MarginCalculateRequest {
     h1_transfer_ead_attorney?: ImmigrationExpenseInput | null;
   };
   additional_expenses: AdditionalExpenseInput[];
+  target_margin_percentage?: number;
 }
 
 export interface ExpenseBreakdown {
@@ -244,6 +245,7 @@ export interface SupplementalExpenseBreakdown {
 export interface MarginCalculateResponse {
   employee_id: string | null;
   currency: string;
+  bill_rate: number;
   hourly: {
     standard_pay_cost: number | null;
     effective_pay_cost: number | null;
@@ -612,6 +614,7 @@ function toImmigrationExpense(
 
 export function toApiRequest(
   values: CalculatorFormValues,
+  targetMarginPercentage?: number | null,
 ): MarginCalculateRequest {
   const compensation =
     values.pay_type === "salaried"
@@ -662,6 +665,9 @@ export function toApiRequest(
       dental: toHealthBenefit(values.health.dental),
       eye: toHealthBenefit(values.health.eye),
     },
+    ...(typeof targetMarginPercentage === "number"
+      ? { target_margin_percentage: targetMarginPercentage }
+      : {}),
     immigration: toImmigrationPayload(values),
     additional_expenses: values.additional_expenses.flatMap((item) => {
       const amount = finiteNumber(item.amount);

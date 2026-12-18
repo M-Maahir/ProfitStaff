@@ -8,6 +8,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type {
   ExpenseBreakdown,
   MarginCalculateResponse,
@@ -20,6 +22,12 @@ interface ResultsPanelProps {
   result: MarginCalculateResponse | null;
   error: string | null;
   loading: boolean;
+  marginDraft: string | null;
+  onMarginDraftChange: (value: string) => void;
+  canApply: boolean;
+  applying: boolean;
+  onApply: () => void;
+  marginNotice: { target: number; achieved: number | null } | null;
 }
 
 const EXPENSE_LINES: { key: keyof ExpenseBreakdown; label: string }[] = [
@@ -77,11 +85,88 @@ function Metric({
   );
 }
 
+function MarginInput({
+  margin,
+  draft,
+  error,
+  onDraftChange,
+  canApply,
+  applying,
+  onApply,
+  notice,
+}: {
+  margin: number | null;
+  draft: string | null;
+  error: string | null;
+  onDraftChange: (value: string) => void;
+  canApply: boolean;
+  applying: boolean;
+  onApply: () => void;
+  notice: { target: number; achieved: number | null } | null;
+}) {
+  const shown = draft ?? (margin == null ? "" : margin.toFixed(2));
+  const achievedText =
+    notice?.achieved == null ? "—" : `${notice.achieved.toFixed(2)}%`;
+  const differs =
+    notice?.achieved != null && Math.abs(notice.achieved - notice.target) >= 0.005;
+
+  return (
+    <div className="rounded-lg bg-slate-50 px-3 py-2">
+      <p className="text-xs uppercase tracking-wide text-slate-500">Margin</p>
+      <div className="mt-1 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Input
+            type="text"
+            inputMode="decimal"
+            aria-label="Margin"
+            value={shown}
+            onChange={(event) => onDraftChange(event.target.value)}
+            className="pr-8"
+          />
+          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-900">
+            %
+          </span>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!canApply || applying}
+          onClick={onApply}
+        >
+          {applying ? "Applying…" : "Apply"}
+        </Button>
+      </div>
+      {error ? <p className="mt-1 text-xs text-rose-700">{error}</p> : null}
+      {!error && notice ? (
+        <div className="mt-1 text-xs text-emerald-800">
+          <p>Margin updated successfully.</p>
+          {differs ? (
+            <p>
+              Achieved margin: {achievedText}. The {notice.target}% target differs
+              because the billing rate is rounded to cents.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function payerHasAmount(costs: PayerCostBreakdown): boolean {
   return costs.employer !== 0 || costs.employee !== 0 || costs.client !== 0;
 }
 
-export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
+export function ResultsPanel({
+  result,
+  error,
+  loading,
+  marginDraft,
+  onMarginDraftChange,
+  canApply,
+  applying,
+  onApply,
+  marginNotice,
+}: ResultsPanelProps) {
   if (loading) {
     return (
       <Card>
@@ -93,7 +178,7 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
     );
   }
 
-  if (error) {
+  if (error && !result) {
     return (
       <Card className="border-rose-200">
         <CardHeader>
@@ -192,9 +277,15 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
               <Metric label="Revenue" value={money(result.monthly.revenue)} />
               <Metric label="Total cost" value={money(result.monthly.total_cost)} />
               <Metric label="Profit / loss" value={money(result.monthly.profit)} />
-              <Metric
-                label="Margin"
-                value={formatPercent(result.monthly.margin_percentage)}
+              <MarginInput
+                margin={result.monthly.margin_percentage}
+                draft={marginDraft}
+                error={error}
+                onDraftChange={onMarginDraftChange}
+                canApply={canApply}
+                applying={applying}
+                onApply={onApply}
+                notice={marginNotice}
               />
             </div>
           </div>
