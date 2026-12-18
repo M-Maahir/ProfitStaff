@@ -54,11 +54,11 @@ const PAYER_ROWS: {
 function statusStyles(status: MarginCalculateResponse["status"]) {
   switch (status) {
     case "profitable":
-      return "bg-emerald-100 text-emerald-800 border-emerald-200";
+      return "bg-surface text-positive border-line";
     case "break_even":
-      return "bg-amber-100 text-amber-900 border-amber-200";
+      return "bg-surface text-foreground border-line";
     case "loss":
-      return "bg-rose-100 text-rose-800 border-rose-200";
+      return "bg-surface text-negative border-line";
   }
 }
 
@@ -70,9 +70,9 @@ function Metric({
   value: string;
 }) {
   return (
-    <div className="rounded-lg bg-slate-50 px-3 py-2">
-      <p className="text-xs uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-base font-semibold text-slate-900">{value}</p>
+    <div className="rounded-lg bg-selected px-3 py-2">
+      <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
+      <p className="mt-1 text-base font-semibold text-foreground">{value}</p>
     </div>
   );
 }
@@ -96,20 +96,20 @@ function OfferHero({
 }) {
   const tagClass =
     tone === "loss"
-      ? "bg-rose-100 text-rose-800"
+      ? "bg-surface text-negative"
       : tone === "even"
-        ? "bg-amber-100 text-amber-900"
-        : "bg-emerald-100 text-emerald-800";
+        ? "bg-surface text-foreground"
+        : "bg-surface text-positive";
 
   return (
-    <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-teal-950 via-teal-700 to-emerald-500 px-6 py-8 text-white shadow-xl shadow-teal-900/30 sm:px-8 sm:py-10">
-      <div className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-white/10" />
-      <div className="pointer-events-none absolute -bottom-20 right-8 h-40 w-40 rounded-full bg-white/10" />
+    <div className="relative overflow-hidden rounded-2xl bg-primary px-6 py-8 text-white sm:px-8 sm:py-10">
+      <div className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-surface/10" />
+      <div className="pointer-events-none absolute -bottom-20 right-8 h-40 w-40 rounded-full bg-surface/10" />
       <p className="relative text-xs font-semibold uppercase tracking-[0.22em] text-white/80">
         {label}
       </p>
       <p className="relative mt-3 flex flex-wrap items-end gap-x-2 gap-y-1">
-        <span className="font-display text-6xl font-semibold leading-none tracking-tight sm:text-7xl">
+        <span className="text-6xl font-semibold leading-none tracking-tight sm:text-7xl">
           {amount}
         </span>
         {unit ? (
@@ -127,7 +127,7 @@ function OfferHero({
         >
           {profitTag}
         </span>
-        <span className="font-display text-3xl font-semibold tracking-tight">
+        <span className="text-3xl font-semibold tracking-tight">
           {profitAmount}
         </span>
       </div>
@@ -177,10 +177,10 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
 
   if (error) {
     return (
-      <Card className="border-rose-200">
+      <Card className="border-line">
         <CardHeader>
           <CardTitle>Results</CardTitle>
-          <CardDescription className="text-rose-700">{error}</CardDescription>
+          <CardDescription className="text-negative">{error}</CardDescription>
         </CardHeader>
       </Card>
     );
@@ -246,7 +246,7 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
       </div>
     </div>
   ) : (
-    <p className="text-sm text-rose-700">
+    <p className="text-sm text-negative">
       This client rate and cost load cannot meet your margin, even at zero pay.
       Raise the client rate or lower expenses.
     </p>
@@ -282,7 +282,7 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
         </CardHeader>
         <CardContent className="space-y-4">
           <div>
-            <h4 className="mb-2 text-sm font-semibold text-slate-700">Monthly</h4>
+            <h4 className="mb-2 text-sm font-semibold text-foreground">Monthly</h4>
             <div className="grid gap-2 sm:grid-cols-2">
               <Metric label="Revenue" value={money(result.monthly.revenue)} />
               <Metric label="Total cost" value={money(result.monthly.total_cost)} />
@@ -294,7 +294,7 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
             </div>
           </div>
           <div>
-            <h4 className="mb-2 text-sm font-semibold text-slate-700">Annual</h4>
+            <h4 className="mb-2 text-sm font-semibold text-foreground">Annual</h4>
             <div className="grid gap-2 sm:grid-cols-2">
               <Metric label="Revenue" value={money(result.annual.revenue)} />
               <Metric label="Total cost" value={money(result.annual.total_cost)} />
@@ -397,7 +397,7 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
             <div className="space-y-3">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                  <tr className="text-left text-xs uppercase tracking-wide text-muted">
                     <th className="pb-2 font-medium">Category</th>
                     <th className="pb-2 text-right font-medium">Employer</th>
                     <th className="pb-2 text-right font-medium">Employee</th>
@@ -408,15 +408,15 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
                   {PAYER_ROWS.map((row) => {
                     const costs = supplemental[row.key];
                     return (
-                      <tr key={row.key} className="border-t border-slate-100">
-                        <td className="py-2 text-slate-700">{row.label}</td>
-                        <td className="py-2 text-right font-medium text-slate-900">
+                      <tr key={row.key} className="border-t border-line">
+                        <td className="py-2 text-foreground">{row.label}</td>
+                        <td className="py-2 text-right font-medium text-foreground">
                           {money(costs.employer)}
                         </td>
-                        <td className="py-2 text-right text-slate-700">
+                        <td className="py-2 text-right text-foreground">
                           {money(costs.employee)}
                         </td>
-                        <td className="py-2 text-right text-slate-700">
+                        <td className="py-2 text-right text-foreground">
                           {money(costs.client)}
                         </td>
                       </tr>
@@ -424,17 +424,17 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
                   })}
                 </tbody>
               </table>
-              <div className="rounded-lg bg-slate-50 px-3 py-2">
-                <p className="text-xs uppercase tracking-wide text-slate-500">
+              <div className="rounded-lg bg-selected px-3 py-2">
+                <p className="text-xs uppercase tracking-wide text-muted">
                   Employer total in margin
                 </p>
-                <p className="mt-1 text-base font-semibold text-slate-900">
+                <p className="mt-1 text-base font-semibold text-foreground">
                   {money(supplemental.employer_monthly_total)}
                 </p>
               </div>
             </div>
           ) : (
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-muted">
               No health, immigration, or other expenses in this calculation.
             </p>
           )}
@@ -448,11 +448,11 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
         </CardHeader>
         <CardContent className="space-y-4">
           <CostChart result={result} currency={currency} />
-          <ul className="divide-y divide-slate-100 text-sm">
+          <ul className="divide-y divide-line text-sm">
             {visibleLines.map((line) => (
               <li key={line.key} className="flex items-center justify-between py-1.5">
-                <span className="text-slate-600">{line.label}</span>
-                <span className="font-medium text-slate-900">
+                <span className="text-muted">{line.label}</span>
+                <span className="font-medium text-foreground">
                   {money(breakdown[line.key])}
                 </span>
               </li>

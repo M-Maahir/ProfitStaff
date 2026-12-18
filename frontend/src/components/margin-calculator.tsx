@@ -46,9 +46,11 @@ export function MarginCalculator() {
   }, [error, loading, result, revealResults]);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <CalculatorForm onSubmit={handleSubmit} loading={loading} />
-      <div ref={resultsRef} className="scroll-mt-6">
+    <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto lg:grid-cols-2 lg:overflow-hidden">
+      <div className="min-w-0 lg:overflow-y-auto lg:pr-1">
+        <CalculatorForm onSubmit={handleSubmit} loading={loading} />
+      </div>
+      <div ref={resultsRef} className="min-w-0 scroll-mt-6 lg:overflow-y-auto lg:pl-1">
         <ResultsPanel result={result} error={error} loading={loading} />
       </div>
     </div>

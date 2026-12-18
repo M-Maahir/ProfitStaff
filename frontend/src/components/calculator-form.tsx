@@ -39,7 +39,7 @@ interface CalculatorFormProps {
 }
 
 const selectClass =
-  "flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600";
+  "select-chevron flex h-10 w-full appearance-none items-center rounded-md border border-line bg-surface pl-3 pr-10 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 
 function Field({
   label,
@@ -63,7 +63,7 @@ function Field({
         {label}
       </Label>
       {children}
-      {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
+      {hint ? <p className="text-xs text-muted">{hint}</p> : null}
     </div>
   );
 }
@@ -165,11 +165,11 @@ function ShareRatioFields({
         </Field>
       </div>
       {shared && Math.abs(total - 100) > 0.1 ? (
-        <p className="text-xs text-rose-700">
+        <p className="text-xs text-negative">
           Shared ratios must add up to 100%. Current total: {total.toFixed(2)}%.
         </p>
       ) : (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-muted">
           {shared
             ? "Enter the split you want. The three shares must total 100%."
             : "Ratios follow the selected payer and stay locked unless Shared is chosen."}
@@ -272,15 +272,15 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                 className={cn(
                   "rounded-md border px-3 py-2 text-left text-sm font-medium transition-colors",
                   solveFor === option.value
-                    ? "border-teal-700 bg-teal-700 text-white"
-                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+                    ? "border-primary bg-primary text-white"
+                    : "border-line bg-surface text-foreground hover:bg-selected",
                 )}
               >
                 {option.label}
               </button>
             ))}
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted">
             {SOLVE_OPTIONS.find((option) => option.value === solveFor)?.hint}
           </p>
 
@@ -293,8 +293,8 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                 className={cn(
                   "flex-1 rounded-md border px-3 py-2 text-sm font-medium capitalize transition-colors",
                   payType === type
-                    ? "border-teal-700 bg-teal-700 text-white"
-                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+                    ? "border-primary bg-primary text-white"
+                    : "border-line bg-surface text-foreground hover:bg-selected",
                 )}
               >
                 {type}
@@ -316,7 +316,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                 />
               </Field>
             ) : (
-              <p className="text-sm text-slate-600">
+              <p className="text-sm text-muted">
                 The client rate decides how much salary you can pay. The result
                 shows that salary as hourly pay, and the profit or loss.
               </p>
@@ -353,7 +353,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
 
           <div className="grid gap-3 sm:grid-cols-2">
             {solvingBillRate ? (
-              <p className="text-sm text-slate-600 sm:col-span-2">
+              <p className="text-sm text-muted sm:col-span-2">
                 Their requested pay is the given amount. We solve the client
                 rate that still leaves your profit after expenses.
               </p>
@@ -522,7 +522,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
               ["eye", "Vision"],
             ] as const
           ).map(([key, label]) => (
-            <div key={key} className="space-y-3 rounded-lg border border-slate-200 p-3">
+            <div key={key} className="space-y-3 rounded-lg border border-line p-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label={`${label} ($/mo)`}>
                   <Input
@@ -619,7 +619,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
 
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-slate-800">
+              <p className="text-sm font-medium text-foreground">
                 Additional H-4 dependents
               </p>
               <Button
@@ -642,17 +642,17 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
               </Button>
             </div>
             {additionalH4s.fields.length === 0 ? (
-              <p className="text-xs text-slate-500">No extra H-4 filings.</p>
+              <p className="text-xs text-muted">No extra H-4 filings.</p>
             ) : null}
             {additionalH4s.fields.map((field, index) => {
               const frequency = immigration?.additional_h4s?.[index]?.frequency;
               return (
                 <div
                   key={field.id}
-                  className="space-y-3 rounded-lg border border-slate-200 p-3"
+                  className="space-y-3 rounded-lg border border-line p-3"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <p className="text-sm font-medium text-slate-800">
+                    <p className="text-sm font-medium text-foreground">
                       Dependent {index + 1}
                     </p>
                     <Button
@@ -730,17 +730,17 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
         </CardHeader>
         <CardContent className="space-y-3">
           {additionalExpenses.fields.length === 0 ? (
-            <p className="text-sm text-slate-500">No extra expenses.</p>
+            <p className="text-sm text-muted">No extra expenses.</p>
           ) : null}
           {additionalExpenses.fields.map((field, index) => {
             const frequency = extraExpenses?.[index]?.frequency;
             return (
               <div
                 key={field.id}
-                className="space-y-3 rounded-lg border border-slate-200 p-3"
+                className="space-y-3 rounded-lg border border-line p-3"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-medium text-slate-800">
+                  <p className="text-sm font-medium text-foreground">
                     Expense {index + 1}
                   </p>
                   <Button
@@ -918,8 +918,8 @@ function ImmigrationBlock({
   showAttorneyFee?: boolean;
 }) {
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 p-3">
-      <p className="text-sm font-medium text-slate-800">{label}</p>
+    <div className="space-y-3 rounded-lg border border-line p-3">
+      <p className="text-sm font-medium text-foreground">{label}</p>
       <ImmigrationFields
         frequency={frequency}
         amountRegistration={amountRegistration}
