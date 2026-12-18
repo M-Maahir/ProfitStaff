@@ -37,6 +37,17 @@ class BillingInput(BaseModel):
     monthly_billable_hours: Annotated[
         float, Field(ge=0, description="Hours billed to the client this month")
     ]
+    net_term_days: Annotated[
+        int,
+        Field(ge=0, description="Payment net term in whole days. 0 means no financing cost."),
+    ] = 0
+    annual_interest_rate: Annotated[
+        float,
+        Field(
+            ge=0,
+            description="Annual financing-rate assumption as a percent, e.g. 7.6 for 7.6%.",
+        ),
+    ] = 7.6
 
 
 class EmploymentInput(BaseModel):
@@ -94,20 +105,60 @@ class HealthInput(BaseModel):
     eye: HealthBenefitInput | None = None
 
 
+class PayerAllocation(BaseModel):
+    """One party's share of an immigration expense. Percentage is 0–100."""
+
+    payer: PaidBy
+    percentage: Annotated[float, Field(gt=0, le=100)]
+
+
 class ImmigrationExpenseInput(BaseModel):
     amount: Annotated[float, Field(ge=0)] = 0.0
     frequency: Frequency = "one_time"
     amortize_over_months: Annotated[int | None, Field(gt=0)] = None
     paid_by: PaidBy = "employer"
+    allocations: list[PayerAllocation] | None = None
     label: str | None = None
+
+    @model_validator(mode="after")
+    def validate_allocations(self) -> "ImmigrationExpenseInput":
+        """Single-payer requests omit allocations and keep paid_by at 100%."""
+        shares = self.allocations
+        if shares is None:
+            return self
+        if not shares:
+            raise ValueError("At least one payer is required.")
+        payers = [share.payer for share in shares]
+        if len(payers) != len(set(payers)):
+            raise ValueError("Each payer can only be selected once.")
+        total = sum(share.percentage for share in shares)
+        if abs(total - 100) > 0.01:
+            raise ValueError("Payment allocation must total 100%.")
+        return self
 
 
 class ImmigrationInput(BaseModel):
+    h1b_filing: ImmigrationExpenseInput | None = None
+    h1b_attorney: ImmigrationExpenseInput | None = None
     h1b_premium: ImmigrationExpenseInput | None = None
     h4: ImmigrationExpenseInput | None = None
+    h4_attorney: ImmigrationExpenseInput | None = None
     additional_h4s: list[ImmigrationExpenseInput] = Field(default_factory=list)
+    ead: ImmigrationExpenseInput | None = None
+    ead_attorney: ImmigrationExpenseInput | None = None
+    opt: ImmigrationExpenseInput | None = None
+    stem_opt: ImmigrationExpenseInput | None = None
+    tn: ImmigrationExpenseInput | None = None
     perm: ImmigrationExpenseInput | None = None
     i140: ImmigrationExpenseInput | None = None
+    h1_transfer_filing: ImmigrationExpenseInput | None = None
+    h1_transfer_attorney: ImmigrationExpenseInput | None = None
+    h1_transfer_premium: ImmigrationExpenseInput | None = None
+    h1_transfer_h4: ImmigrationExpenseInput | None = None
+    h1_transfer_h4_attorney: ImmigrationExpenseInput | None = None
+    h1_transfer_ead: ImmigrationExpenseInput | None = None
+    h1_transfer_ead_attorney: ImmigrationExpenseInput | None = None
+    h1_transfer_additional_h4s: list[ImmigrationExpenseInput] = Field(default_factory=list)
 
 
 class AdditionalExpenseInput(BaseModel):
@@ -129,6 +180,15 @@ class MarginCalculateRequest(BaseModel):
     commission: CommissionInput = Field(default_factory=CommissionInput)
     employee_id: str | None = None
     currency: str = Field(default_factory=lambda: get_calculation_config().default_currency)
+    target_margin_percentage: Annotated[
+        float | None,
+        Field(
+            description=(
+                "When set, solve the client billing rate for this profit margin. "
+                "Omit it to calculate margin from the submitted billing rate."
+            )
+        ),
+    ] = None
     health: HealthInput = Field(default_factory=HealthInput)
     immigration: ImmigrationInput = Field(default_factory=ImmigrationInput)
     additional_expenses: list[AdditionalExpenseInput] = Field(default_factory=list)
@@ -162,10 +222,15 @@ class MarginCalculateRequest(BaseModel):
                 "hourly_pay_rate": data.get("hourly_pay_rate"),
                 "monthly_paid_hours": data.get("monthly_paid_hours"),
             }
-        data["billing"] = {
+        billing = {
             "bill_rate": data.get("bill_rate"),
             "monthly_billable_hours": data.get("monthly_billable_hours"),
         }
+        if "net_term_days" in data:
+            billing["net_term_days"] = data["net_term_days"]
+        if "annual_interest_rate" in data:
+            billing["annual_interest_rate"] = data["annual_interest_rate"]
+        data["billing"] = billing
         data["employment"] = {"visa_type": data.get("visa_type")}
         raw_expenses = dict(data.get("expenses") or {})
         data["commission"] = {

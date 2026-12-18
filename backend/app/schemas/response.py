@@ -35,6 +35,7 @@ class ExpenseBreakdown(BaseModel):
     health: float = 0.0
     immigration: float = 0.0
     other: float = 0.0
+    financing: float = 0.0
 
 
 class PayerCostBreakdown(BaseModel):
@@ -74,6 +75,15 @@ class AnnualMetrics(BaseModel):
     profit: float
 
 
+class FinancingMetrics(BaseModel):
+    """Simple-interest financing on employer cost before financing."""
+
+    net_term_days: int
+    annual_interest_rate: float
+    monthly_cost: float
+    annual_cost: float
+
+
 class BreakEvenMetrics(BaseModel):
     """Break-even billing rate accounting for revenue commissions."""
 
@@ -85,9 +95,11 @@ class MarginCalculateResponse(BaseModel):
 
     employee_id: str | None = None
     currency: str
+    bill_rate: float
     hourly: HourlyMetrics
     monthly: MonthlyMetrics
     annual: AnnualMetrics
+    financing: FinancingMetrics
     break_even: BreakEvenMetrics
     status: Literal["profitable", "break_even", "loss"]
 

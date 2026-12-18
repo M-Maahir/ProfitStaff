@@ -14,6 +14,10 @@ class VisaPayrollRates:
     suta_per_hour: float
 
 
+# H-1B transfer uses the H-1B payroll table; it is not a separate tax classification.
+_PAYROLL_RATE_ALIASES = {"H1 Transfer": "H1B"}
+
+
 def get_visa_rates(visa_type: str) -> VisaPayrollRates:
     """Return payroll rates for a visa type.
 
@@ -26,9 +30,14 @@ def get_visa_rates(visa_type: str) -> VisaPayrollRates:
     Raises:
         KeyError: If visa_type is not in the reference table.
     """
-    configured = get_calculation_config().visa_payroll_rates[visa_type]
+    key = _PAYROLL_RATE_ALIASES.get(visa_type, visa_type)
+    configured = get_calculation_config().visa_payroll_rates[key]
     return VisaPayrollRates(**configured.model_dump())
 
 
 def get_visa_types() -> tuple[str, ...]:
-    return tuple(get_calculation_config().visa_payroll_rates)
+    types = list(get_calculation_config().visa_payroll_rates)
+    for alias, source in _PAYROLL_RATE_ALIASES.items():
+        if alias not in types and source in types:
+            types.insert(types.index(source) + 1, alias)
+    return tuple(types)

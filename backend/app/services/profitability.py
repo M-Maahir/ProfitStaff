@@ -35,12 +35,14 @@ def calculate_profitability(
     non_commission_cost_per_hour: float | None,
     commission_rate_total: float,
     total_cost_per_hour: float | None,
+    financing_factor: float = 0.0,
 ) -> ProfitabilityResult:
     """Compute profit, margin, break-even rate, and status.
 
-    Break-even accounts for revenue-based commissions:
-    non_commission_cost_per_hour / (1 - commission_rate_total).
-    When commissions are zero this equals total cost per hour.
+    Financing is already included in total_monthly_cost. Break-even applies the
+    same factor to non-commission cost and to revenue-based commissions:
+    non_commission_per_hour * (1 + factor) / (1 - commission_rate * (1 + factor)).
+    With a zero factor this is non_commission_cost_per_hour / (1 - commission_rate).
     """
     monthly_profit = monthly_revenue - total_monthly_cost
     annual_profit = monthly_profit * 12.0
@@ -56,12 +58,17 @@ def calculate_profitability(
         profit_per_hour = None
 
     break_even: float | None
+    financed_commission_rate = commission_rate_total * (1.0 + financing_factor)
     if monthly_billable_hours <= 0 or non_commission_cost_per_hour is None:
         break_even = None
-    elif commission_rate_total >= 1.0:
+    elif financed_commission_rate >= 1.0:
         break_even = None
     else:
-        break_even = non_commission_cost_per_hour / (1.0 - commission_rate_total)
+        break_even = (
+            non_commission_cost_per_hour
+            * (1.0 + financing_factor)
+            / (1.0 - financed_commission_rate)
+        )
 
     return ProfitabilityResult(
         monthly_profit=monthly_profit,

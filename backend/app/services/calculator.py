@@ -1,9 +1,12 @@
 """Orchestrates staffing margin calculation."""
 
+import math
+
 from app.schemas.request import MarginCalculateRequest
 from app.schemas.response import (
     AnnualMetrics,
     BreakEvenMetrics,
+    FinancingMetrics,
     HourlyMetrics,
     MarginCalculateResponse,
     MonthlyMetrics,
@@ -22,18 +25,111 @@ def _round_money(value: float | None, digits: int = 2) -> float | None:
     return round(value, digits)
 
 
+class UnachievableMarginError(ValueError):
+    """The requested profit margin cannot be produced by any positive billing rate."""
+
+
+def _financing_factor(net_term_days: int, annual_interest_rate: float) -> float:
+    """Simple-interest factor. Either input at zero produces no financing cost."""
+    if net_term_days <= 0 or annual_interest_rate <= 0:
+        return 0.0
+    return (annual_interest_rate / 100.0) * (net_term_days / 365.0)
+
+
+def _bill_rate_for_target_margin(
+    *,
+    non_commission_monthly: float,
+    commission_rate_total: float,
+    financing_factor: float,
+    monthly_billable_hours: float,
+    current_bill_rate: float,
+    target_margin_percentage: float,
+) -> float:
+    """Solve the billing rate whose profit margin matches the target.
+
+    Revenue R satisfies
+    margin = 1 - (1 + financing factor) * (commission rate + non-commission / R).
+    Pay and other expenses stay in the non-commission amount.
+    """
+    if monthly_billable_hours <= 0:
+        raise UnachievableMarginError(
+            "Enter monthly billable hours greater than zero to solve for a billing rate."
+        )
+    if not math.isfinite(target_margin_percentage):
+        raise UnachievableMarginError("Enter a valid margin percentage.")
+
+    margin = target_margin_percentage / 100.0
+    financed_commission = (1.0 + financing_factor) * commission_rate_total
+    denominator = 1.0 - margin - financed_commission
+    if non_commission_monthly == 0:
+        if abs(margin - (1.0 - financed_commission)) <= 1e-9 and current_bill_rate > 0:
+            return current_bill_rate
+        raise UnachievableMarginError(
+            "That margin cannot be reached with the current pay, expenses, and commissions."
+        )
+    if denominator <= 0:
+        raise UnachievableMarginError(
+            "That margin cannot be reached with the current pay, expenses, and commissions."
+        )
+
+    revenue = (1.0 + financing_factor) * non_commission_monthly / denominator
+    bill_rate = revenue / monthly_billable_hours
+    if not math.isfinite(bill_rate) or bill_rate <= 0:
+        raise UnachievableMarginError(
+            "That margin cannot be reached with the current pay, expenses, and commissions."
+        )
+    return bill_rate
+
+
 def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse:
     """Run the full margin calculation and round final outputs.
 
     Intermediate math uses full precision; only response fields are rounded.
     """
     compensation = calculate_compensation(request)
-    revenue = calculate_revenue(request.billing)
+    billing = request.billing
+    if request.target_margin_percentage is not None:
+        probed = calculate_expenses(
+            monthly_gross_pay=compensation.monthly_gross_pay,
+            effective_pay_cost_per_hour=compensation.effective_pay_cost_per_hour,
+            bill_rate=billing.bill_rate,
+            monthly_billable_hours=billing.monthly_billable_hours,
+            visa_type=request.employment.visa_type,
+            expenses=request.expenses,
+            commission=request.commission,
+            health=request.health,
+            immigration=request.immigration,
+            additional_expenses=request.additional_expenses,
+        )
+        non_commission_monthly = (
+            0.0
+            if probed.non_commission_cost_per_hour is None
+            else probed.non_commission_cost_per_hour * billing.monthly_billable_hours
+        )
+        solved_bill_rate = _bill_rate_for_target_margin(
+            non_commission_monthly=non_commission_monthly,
+            commission_rate_total=probed.commission_rate_total,
+            financing_factor=_financing_factor(
+                billing.net_term_days,
+                billing.annual_interest_rate,
+            ),
+            monthly_billable_hours=billing.monthly_billable_hours,
+            current_bill_rate=billing.bill_rate,
+            target_margin_percentage=request.target_margin_percentage,
+        )
+        solved_bill_rate = round(solved_bill_rate, 2)
+        if solved_bill_rate <= 0:
+            raise UnachievableMarginError(
+                "That margin cannot be reached with the current pay, expenses, and commissions."
+            )
+        billing = billing.model_copy(update={"bill_rate": solved_bill_rate})
+
+    revenue = calculate_revenue(billing)
     expenses = calculate_expenses(
         monthly_gross_pay=compensation.monthly_gross_pay,
         effective_pay_cost_per_hour=compensation.effective_pay_cost_per_hour,
-        bill_rate=request.billing.bill_rate,
-        monthly_billable_hours=request.billing.monthly_billable_hours,
+        bill_rate=billing.bill_rate,
+        monthly_billable_hours=billing.monthly_billable_hours,
         visa_type=request.employment.visa_type,
         expenses=request.expenses,
         commission=request.commission,
@@ -41,14 +137,27 @@ def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse
         immigration=request.immigration,
         additional_expenses=request.additional_expenses,
     )
+    financing_factor = _financing_factor(
+        billing.net_term_days,
+        billing.annual_interest_rate,
+    )
+    monthly_financing_cost = expenses.total_monthly_cost * financing_factor
+    total_monthly_cost = expenses.total_monthly_cost + monthly_financing_cost
+    hours = billing.monthly_billable_hours
+    if expenses.total_cost_per_hour is None or hours <= 0:
+        total_cost_per_hour = None
+    else:
+        total_cost_per_hour = total_monthly_cost / hours
+
     profitability = calculate_profitability(
         monthly_revenue=revenue.monthly_revenue,
-        total_monthly_cost=expenses.total_monthly_cost,
-        monthly_billable_hours=request.billing.monthly_billable_hours,
-        bill_rate=request.billing.bill_rate,
+        total_monthly_cost=total_monthly_cost,
+        monthly_billable_hours=hours,
+        bill_rate=billing.bill_rate,
         non_commission_cost_per_hour=expenses.non_commission_cost_per_hour,
         commission_rate_total=expenses.commission_rate_total,
-        total_cost_per_hour=expenses.total_cost_per_hour,
+        total_cost_per_hour=total_cost_per_hour,
+        financing_factor=financing_factor,
     )
 
     breakdown = expenses.breakdown
@@ -69,6 +178,7 @@ def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse
         health=_round_money(breakdown.health) or 0.0,
         immigration=_round_money(breakdown.immigration) or 0.0,
         other=_round_money(breakdown.other) or 0.0,
+        financing=_round_money(monthly_financing_cost) or 0.0,
     )
 
     supplemental = expenses.supplemental_breakdown
@@ -88,23 +198,28 @@ def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse
         employer_monthly_total=_round_money(supplemental.employer_monthly_total) or 0.0,
     )
 
-    annual_total_cost = expenses.total_monthly_cost * 12.0
+    annual_total_cost = total_monthly_cost * 12.0
+    annual_financing_cost = monthly_financing_cost * 12.0
     annual_gross = compensation.monthly_gross_pay * 12.0
 
     return MarginCalculateResponse(
         employee_id=request.employee_id,
         currency=request.currency,
+        bill_rate=billing.bill_rate,
         hourly=HourlyMetrics(
             standard_pay_cost=_round_money(compensation.standard_pay_cost_per_hour),
             effective_pay_cost=_round_money(compensation.effective_pay_cost_per_hour),
-            total_cost=_round_money(expenses.total_cost_per_hour),
+            total_cost=_round_money(total_cost_per_hour),
             profit=_round_money(profitability.profit_per_hour),
         ),
         monthly=MonthlyMetrics(
             revenue=_round_money(revenue.monthly_revenue) or 0.0,
             gross_pay=_round_money(compensation.monthly_gross_pay) or 0.0,
-            additional_expenses=_round_money(expenses.additional_expenses) or 0.0,
-            total_cost=_round_money(expenses.total_monthly_cost) or 0.0,
+            additional_expenses=_round_money(
+                expenses.additional_expenses + monthly_financing_cost
+            )
+            or 0.0,
+            total_cost=_round_money(total_monthly_cost) or 0.0,
             profit=_round_money(profitability.monthly_profit) or 0.0,
             margin_percentage=_round_money(profitability.margin_percentage),
             expense_breakdown=rounded_breakdown,
@@ -115,6 +230,12 @@ def calculate_margin(request: MarginCalculateRequest) -> MarginCalculateResponse
             gross_pay=_round_money(annual_gross) or 0.0,
             total_cost=_round_money(annual_total_cost) or 0.0,
             profit=_round_money(profitability.annual_profit) or 0.0,
+        ),
+        financing=FinancingMetrics(
+            net_term_days=billing.net_term_days,
+            annual_interest_rate=billing.annual_interest_rate,
+            monthly_cost=_round_money(monthly_financing_cost) or 0.0,
+            annual_cost=_round_money(annual_financing_cost) or 0.0,
         ),
         break_even=BreakEvenMetrics(
             hourly_billing_rate=_round_money(profitability.break_even_hourly_rate),

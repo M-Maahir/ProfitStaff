@@ -42,24 +42,97 @@ def _payer_breakdown(items: list[tuple[float, str]]) -> PayerCostBreakdown:
     return PayerCostBreakdown(**totals)
 
 
+def _allocated_items(monthly: float, item: ImmigrationExpenseInput) -> list[tuple[float, str]]:
+    """Split an already monthly amount. A missing allocation is 100% paid_by."""
+    if item.allocations:
+        return [
+            (monthly * share.percentage / 100.0, share.payer) for share in item.allocations
+        ]
+    return [(monthly, item.paid_by)]
+
+
+# Fields kept for a visa. Other classifications have no immigration expenses.
+_IMMIGRATION_FIELDS_BY_VISA: dict[str, frozenset[str]] = {
+    "H1B": frozenset(
+        {"h1b_filing", "h1b_attorney", "h1b_premium", "h4", "h4_attorney", "additional_h4s", "perm", "i140"}
+    ),
+    "OPT": frozenset({"opt"}),
+    "STEM OPT": frozenset({"stem_opt"}),
+    "H4 EAD": frozenset({"h4", "h4_attorney", "ead", "ead_attorney"}),
+    "TN": frozenset({"tn"}),
+    "H1 Transfer": frozenset(
+        {
+            "h1_transfer_filing",
+            "h1_transfer_attorney",
+            "h1_transfer_premium",
+            "h1_transfer_h4",
+            "h1_transfer_h4_attorney",
+            "h1_transfer_ead",
+            "h1_transfer_ead_attorney",
+            "h1_transfer_additional_h4s",
+        }
+    ),
+}
+_SINGLE_IMMIGRATION_FIELDS = (
+    "h1b_filing",
+    "h1b_attorney",
+    "h1b_premium",
+    "h4",
+    "h4_attorney",
+    "ead",
+    "ead_attorney",
+    "opt",
+    "stem_opt",
+    "tn",
+    "perm",
+    "i140",
+    "h1_transfer_filing",
+    "h1_transfer_attorney",
+    "h1_transfer_premium",
+    "h1_transfer_h4",
+    "h1_transfer_h4_attorney",
+    "h1_transfer_ead",
+    "h1_transfer_ead_attorney",
+)
+
+
+def applicable_immigration_entries(
+    visa_type: str,
+    immigration: ImmigrationInput,
+) -> list[ImmigrationExpenseInput]:
+    """Return only immigration expenses that apply to the selected visa."""
+    allowed = _IMMIGRATION_FIELDS_BY_VISA.get(visa_type, frozenset())
+    entries = [
+        entry
+        for name in _SINGLE_IMMIGRATION_FIELDS
+        if name in allowed and (entry := getattr(immigration, name)) is not None
+    ]
+    if "additional_h4s" in allowed:
+        entries.extend(immigration.additional_h4s)
+    if "h1_transfer_additional_h4s" in allowed:
+        entries.extend(immigration.h1_transfer_additional_h4s)
+    return entries
+
+
 def calculate_supplemental_expenses(
     health: HealthInput,
     immigration: ImmigrationInput,
     additional_expenses: list[AdditionalExpenseInput],
+    visa_type: str,
 ) -> SupplementalExpenseBreakdown:
     health_items = [
         (benefit.monthly_amount, benefit.paid_by)
         for benefit in (health.general, health.dental, health.eye)
         if benefit is not None
     ]
-    immigration_entries: list[ImmigrationExpenseInput] = [
-        entry
-        for entry in (immigration.h1b_premium, immigration.h4, immigration.perm, immigration.i140)
-        if entry is not None
-    ] + immigration.additional_h4s
+    immigration_entries = applicable_immigration_entries(visa_type, immigration)
     immigration_items = [
-        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item.paid_by)
+        share
         for item in immigration_entries
+        for share in _allocated_items(
+            _monthly_amount(item.amount, item.frequency, item.amortize_over_months),
+            item,
+        )
     ]
     additional_items = [
         (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item.paid_by)
@@ -98,7 +171,9 @@ def calculate_expenses(
     workers comp, admin, etc.) are dropped, matching Excel B30 fallback.
     """
     rates = get_visa_rates(visa_type)
-    supplemental = calculate_supplemental_expenses(health, immigration, additional_expenses)
+    supplemental = calculate_supplemental_expenses(
+        health, immigration, additional_expenses, visa_type
+    )
     health_cost = supplemental.health.employer
     immigration_cost = supplemental.immigration.employer
     other_cost = supplemental.additional.employer
