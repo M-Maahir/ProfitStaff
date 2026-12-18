@@ -33,6 +33,9 @@ Thumbs.db
 
 # Docker
 *.log
+
+# env files (can opt-in for committing if needed)
+.env*
 !.env*.example
 
-SalaryEval\ARS_Hourly_and_Salaried_Margin_Calculator.xlsx
+ARS_Hourly_and_Salaried_Margin_Calculator.xlsx
