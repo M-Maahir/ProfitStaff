@@ -1,4 +1,5 @@
 import type {
+  CalculationDefaults,
   MarginCalculateRequest,
   MarginCalculateResponse,
 } from "@/lib/types";
@@ -33,4 +34,12 @@ export async function calculateMargin(
   }
 
   return response.json() as Promise<MarginCalculateResponse>;
+}
+
+export async function fetchCalculationDefaults(): Promise<CalculationDefaults> {
+  const response = await fetch(`${API_BASE}/api/v1/calculation-defaults`);
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status})`);
+  }
+  return response.json() as Promise<CalculationDefaults>;
 }

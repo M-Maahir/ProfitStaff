@@ -40,6 +40,50 @@ function writeValue(input: HTMLInputElement, value: string) {
   setter?.call(input, value);
 }
 
+function wheelPixels(delta: number, mode: number, size: number) {
+  if (mode === WheelEvent.DOM_DELTA_LINE) return delta * 16;
+  if (mode === WheelEvent.DOM_DELTA_PAGE) return delta * size;
+  return delta;
+}
+
+function canScroll(element: HTMLElement, deltaX: number, deltaY: number) {
+  const style = getComputedStyle(element);
+  const scrollsY =
+    (style.overflowY === "auto" || style.overflowY === "scroll") &&
+    element.scrollHeight > element.clientHeight + 1;
+  const scrollsX =
+    (style.overflowX === "auto" || style.overflowX === "scroll") &&
+    element.scrollWidth > element.clientWidth + 1;
+  if (scrollsY && deltaY !== 0) {
+    const max = element.scrollHeight - element.clientHeight;
+    if ((deltaY < 0 && element.scrollTop > 0) || (deltaY > 0 && element.scrollTop < max - 0.5)) {
+      return true;
+    }
+  }
+  if (scrollsX && deltaX !== 0) {
+    const max = element.scrollWidth - element.clientWidth;
+    if ((deltaX < 0 && element.scrollLeft > 0) || (deltaX > 0 && element.scrollLeft < max - 0.5)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Keep a focused number field from stepping, and scroll the page instead. */
+function scrollPastNumberInput(input: HTMLInputElement, event: WheelEvent) {
+  const deltaY = wheelPixels(event.deltaY, event.deltaMode, input.clientHeight || 16);
+  const deltaX = wheelPixels(event.deltaX, event.deltaMode, input.clientWidth || 16);
+  let parent = input.parentElement;
+  while (parent) {
+    if (canScroll(parent, deltaX, deltaY)) {
+      parent.scrollBy({ top: deltaY, left: deltaX });
+      return;
+    }
+    parent = parent.parentElement;
+  }
+  window.scrollBy({ top: deltaY, left: deltaX });
+}
+
 /**
  * Select a lone 0 so the browser replaces it. Number inputs do not support a
  * caret, so this only applies to text fields.
@@ -73,6 +117,18 @@ export const Input = React.forwardRef<
       if (!node || !numeric || document.activeElement === node) return;
       rememberValue(node);
     });
+
+    React.useEffect(() => {
+      const node = localRef.current;
+      if (!node || type !== "number") return;
+      const onWheel = (event: WheelEvent) => {
+        if (document.activeElement !== node) return;
+        event.preventDefault();
+        scrollPastNumberInput(node, event);
+      };
+      node.addEventListener("wheel", onWheel, { passive: false });
+      return () => node.removeEventListener("wheel", onWheel);
+    }, [type]);
 
     const setRefs = React.useCallback(
       (node: HTMLInputElement | null) => {
