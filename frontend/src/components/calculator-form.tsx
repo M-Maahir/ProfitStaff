@@ -1,6 +1,11 @@
 "use client";
 
-import { useFieldArray, useForm, type UseFormRegister } from "react-hook-form";
+import {
+  useFieldArray,
+  useForm,
+  type UseFormRegister,
+  type UseFormSetValue,
+} from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,8 +24,11 @@ import {
   VISA_OPTIONS,
   createDefaultFormValues,
   randomFormValues,
+  sharesForPayer,
   type CalculatorFormValues,
   type Frequency,
+  type PaidBy,
+  type PayerShares,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -36,14 +44,23 @@ function Field({
   label,
   children,
   hint,
+  nowrap = false,
 }: {
   label: string;
   children: React.ReactNode;
   hint?: string;
+  nowrap?: boolean;
 }) {
   return (
-    <div className="space-y-1.5">
-      <Label>{label}</Label>
+    <div className="grid min-w-0 grid-rows-[2.5rem_auto_1fr] gap-1.5">
+      <Label
+        className={cn(
+          "flex items-end leading-5",
+          nowrap && "whitespace-nowrap",
+        )}
+      >
+        {label}
+      </Label>
       {children}
       {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
     </div>
@@ -52,17 +69,112 @@ function Field({
 
 function PaidByField({
   registration,
+  onPaidByChange,
 }: {
   registration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  onPaidByChange: (paidBy: PaidBy) => void;
 }) {
   return (
-    <select className={selectClass} {...registration}>
+    <select
+      className={selectClass}
+      {...registration}
+      onChange={(event) => {
+        void registration.onChange(event);
+        onPaidByChange(event.target.value as PaidBy);
+      }}
+    >
       {PAID_BY_OPTIONS.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}
         </option>
       ))}
     </select>
+  );
+}
+
+function applyPayerShares(
+  setValue: UseFormSetValue<CalculatorFormValues>,
+  prefix:
+    | `health.${"general" | "dental" | "eye"}`
+    | `immigration.${"h1b_premium" | "h4" | "perm" | "i140"}`
+    | `immigration.additional_h4s.${number}`
+    | `additional_expenses.${number}`,
+  paidBy: PaidBy,
+) {
+  const shares = sharesForPayer(paidBy);
+  setValue(`${prefix}.employer_share`, shares.employer_share);
+  setValue(`${prefix}.employee_share`, shares.employee_share);
+  setValue(`${prefix}.client_share`, shares.client_share);
+}
+
+function ShareRatioFields({
+  paidBy,
+  shares,
+  employerRegistration,
+  employeeRegistration,
+  clientRegistration,
+}: {
+  paidBy: PaidBy | undefined;
+  shares: PayerShares | undefined;
+  employerRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  employeeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  clientRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+}) {
+  const shared = paidBy === "shared";
+  const displayed = shared
+    ? shares ?? sharesForPayer("shared")
+    : sharesForPayer(paidBy ?? "employer");
+  const total =
+    (displayed.employer_share || 0) +
+    (displayed.employee_share || 0) +
+    (displayed.client_share || 0);
+
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Employer share (%)">
+          <Input
+            type="number"
+            step="0.01"
+            min="0"
+            max="100"
+            disabled={!shared}
+            {...employerRegistration}
+          />
+        </Field>
+        <Field label="Employee share (%)">
+          <Input
+            type="number"
+            step="0.01"
+            min="0"
+            max="100"
+            disabled={!shared}
+            {...employeeRegistration}
+          />
+        </Field>
+        <Field label="Client share (%)">
+          <Input
+            type="number"
+            step="0.01"
+            min="0"
+            max="100"
+            disabled={!shared}
+            {...clientRegistration}
+          />
+        </Field>
+      </div>
+      {shared && Math.abs(total - 100) > 0.1 ? (
+        <p className="text-xs text-rose-700">
+          Shared ratios must add up to 100%. Current total: {total.toFixed(2)}%.
+        </p>
+      ) : (
+        <p className="text-xs text-slate-500">
+          {shared
+            ? "Enter the split you want. The three shares must total 100%."
+            : "Ratios follow the selected payer and stay locked unless Shared is chosen."}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -110,6 +222,7 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
   const payType = watch("pay_type");
   const immigration = watch("immigration");
   const extraExpenses = watch("additional_expenses");
+  const health = watch("health");
 
   const fillRandomly = () => {
     const values = randomFormValues();
@@ -218,6 +331,48 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
               </select>
             </Field>
           </div>
+
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(11.25rem,1.15fr)]">
+            <Field
+              label="Net term (days)"
+              hint="Days until the client pays. Used with the interest rate."
+            >
+              <Input
+                type="number"
+                step="1"
+                min="0"
+                className="min-w-0"
+                {...register("net_term_days", { valueAsNumber: true })}
+              />
+            </Field>
+            <Field
+              label="Interest rate (%)"
+              hint="Annual rate charged on receivables for the net term."
+            >
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                className="min-w-0"
+                {...register("interest_rate", { valueAsNumber: true })}
+              />
+            </Field>
+            <Field
+              label="Desired employer margin (%)"
+              hint="Target margin used to compute the required bill rate."
+              nowrap
+            >
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                className="min-w-0"
+                {...register("desired_employer_margin", { valueAsNumber: true })}
+              />
+            </Field>
+          </div>
         </CardContent>
       </Card>
 
@@ -297,20 +452,40 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
               ["eye", "Vision"],
             ] as const
           ).map(([key, label]) => (
-            <div key={key} className="grid gap-3 sm:grid-cols-2">
-              <Field label={`${label} ($/mo)`}>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  {...register(`health.${key}.monthly_amount`, {
-                    valueAsNumber: true,
-                  })}
-                />
-              </Field>
-              <Field label="Paid by">
-                <PaidByField registration={register(`health.${key}.paid_by`)} />
-              </Field>
+            <div key={key} className="space-y-3 rounded-lg border border-slate-200 p-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label={`${label} ($/mo)`}>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    {...register(`health.${key}.monthly_amount`, {
+                      valueAsNumber: true,
+                    })}
+                  />
+                </Field>
+                <Field label="Paid by">
+                  <PaidByField
+                    registration={register(`health.${key}.paid_by`)}
+                    onPaidByChange={(paidBy) =>
+                      applyPayerShares(setValue, `health.${key}`, paidBy)
+                    }
+                  />
+                </Field>
+              </div>
+              <ShareRatioFields
+                paidBy={health?.[key]?.paid_by}
+                shares={health?.[key]}
+                employerRegistration={register(`health.${key}.employer_share`, {
+                  valueAsNumber: true,
+                })}
+                employeeRegistration={register(`health.${key}.employee_share`, {
+                  valueAsNumber: true,
+                })}
+                clientRegistration={register(`health.${key}.client_share`, {
+                  valueAsNumber: true,
+                })}
+              />
             </div>
           ))}
         </CardContent>
@@ -320,8 +495,10 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
         <CardHeader>
           <CardTitle>Immigration</CardTitle>
           <CardDescription>
-            One-time amounts spread across the amortization months. Use 0 to
-            apply the full amount this month. Only the employer share hits margin.
+            Filing amounts and attorney fees use the same frequency and
+            amortization. One-time amounts spread across the amortization months.
+            Use 0 to apply the full amount this month. Only the employer share
+            hits margin.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -344,6 +521,28 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                   { valueAsNumber: true },
                 )}
                 paidByRegistration={register(`immigration.${item.key}.paid_by`)}
+                attorneyFeeRegistration={register(
+                  `immigration.${item.key}.attorney_fee`,
+                  { valueAsNumber: true },
+                )}
+                paidBy={immigration?.[item.key]?.paid_by}
+                shares={immigration?.[item.key]}
+                employerShareRegistration={register(
+                  `immigration.${item.key}.employer_share`,
+                  { valueAsNumber: true },
+                )}
+                employeeShareRegistration={register(
+                  `immigration.${item.key}.employee_share`,
+                  { valueAsNumber: true },
+                )}
+                clientShareRegistration={register(
+                  `immigration.${item.key}.client_share`,
+                  { valueAsNumber: true },
+                )}
+                onPaidByChange={(paidBy) =>
+                  applyPayerShares(setValue, `immigration.${item.key}`, paidBy)
+                }
+                showAttorneyFee
               />
             );
           })}
@@ -364,6 +563,8 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                     frequency: "one_time",
                     amortize_over_months: 0,
                     paid_by: "employee",
+                    attorney_fee: 0,
+                    ...sharesForPayer("employee"),
                   })
                 }
               >
@@ -415,6 +616,32 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                     paidByRegistration={register(
                       `immigration.additional_h4s.${index}.paid_by`,
                     )}
+                    attorneyFeeRegistration={register(
+                      `immigration.additional_h4s.${index}.attorney_fee`,
+                      { valueAsNumber: true },
+                    )}
+                    paidBy={immigration?.additional_h4s?.[index]?.paid_by}
+                    shares={immigration?.additional_h4s?.[index]}
+                    employerShareRegistration={register(
+                      `immigration.additional_h4s.${index}.employer_share`,
+                      { valueAsNumber: true },
+                    )}
+                    employeeShareRegistration={register(
+                      `immigration.additional_h4s.${index}.employee_share`,
+                      { valueAsNumber: true },
+                    )}
+                    clientShareRegistration={register(
+                      `immigration.additional_h4s.${index}.client_share`,
+                      { valueAsNumber: true },
+                    )}
+                    onPaidByChange={(paidBy) =>
+                      applyPayerShares(
+                        setValue,
+                        `immigration.additional_h4s.${index}`,
+                        paidBy,
+                      )
+                    }
+                    showAttorneyFee
                   />
                 </div>
               );
@@ -485,6 +712,27 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                   paidByRegistration={register(
                     `additional_expenses.${index}.paid_by`,
                   )}
+                  paidBy={extraExpenses?.[index]?.paid_by}
+                  shares={extraExpenses?.[index]}
+                  employerShareRegistration={register(
+                    `additional_expenses.${index}.employer_share`,
+                    { valueAsNumber: true },
+                  )}
+                  employeeShareRegistration={register(
+                    `additional_expenses.${index}.employee_share`,
+                    { valueAsNumber: true },
+                  )}
+                  clientShareRegistration={register(
+                    `additional_expenses.${index}.client_share`,
+                    { valueAsNumber: true },
+                  )}
+                  onPaidByChange={(paidBy) =>
+                    applyPayerShares(
+                      setValue,
+                      `additional_expenses.${index}`,
+                      paidBy,
+                    )
+                  }
                 />
               </div>
             );
@@ -501,6 +749,8 @@ export function CalculatorForm({ onSubmit, loading }: CalculatorFormProps) {
                 frequency: "monthly",
                 amortize_over_months: 0,
                 paid_by: "employer",
+                attorney_fee: 0,
+                ...sharesForPayer("employer"),
               })
             }
           >
@@ -573,6 +823,14 @@ function ImmigrationBlock({
   frequencyRegistration,
   amortizeRegistration,
   paidByRegistration,
+  attorneyFeeRegistration,
+  paidBy,
+  shares,
+  employerShareRegistration,
+  employeeShareRegistration,
+  clientShareRegistration,
+  onPaidByChange,
+  showAttorneyFee,
 }: {
   label: string;
   frequency: Frequency | undefined;
@@ -580,6 +838,14 @@ function ImmigrationBlock({
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   amortizeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   paidByRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  attorneyFeeRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  paidBy: PaidBy | undefined;
+  shares: PayerShares | undefined;
+  employerShareRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  employeeShareRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  clientShareRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  onPaidByChange: (paidBy: PaidBy) => void;
+  showAttorneyFee?: boolean;
 }) {
   return (
     <div className="space-y-3 rounded-lg border border-slate-200 p-3">
@@ -590,6 +856,14 @@ function ImmigrationBlock({
         frequencyRegistration={frequencyRegistration}
         amortizeRegistration={amortizeRegistration}
         paidByRegistration={paidByRegistration}
+        attorneyFeeRegistration={attorneyFeeRegistration}
+        paidBy={paidBy}
+        shares={shares}
+        employerShareRegistration={employerShareRegistration}
+        employeeShareRegistration={employeeShareRegistration}
+        clientShareRegistration={clientShareRegistration}
+        onPaidByChange={onPaidByChange}
+        showAttorneyFee={showAttorneyFee}
       />
     </div>
   );
@@ -601,29 +875,73 @@ function ImmigrationFields({
   frequencyRegistration,
   amortizeRegistration,
   paidByRegistration,
+  attorneyFeeRegistration,
+  paidBy,
+  shares,
+  employerShareRegistration,
+  employeeShareRegistration,
+  clientShareRegistration,
+  onPaidByChange,
+  showAttorneyFee,
 }: {
   frequency: Frequency | undefined;
   amountRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   amortizeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   paidByRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  attorneyFeeRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  paidBy: PaidBy | undefined;
+  shares: PayerShares | undefined;
+  employerShareRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  employeeShareRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  clientShareRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
+  onPaidByChange: (paidBy: PaidBy) => void;
+  showAttorneyFee?: boolean;
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <Field label="Amount ($)">
-        <Input type="number" step="0.01" min="0" {...amountRegistration} />
-      </Field>
-      <Field label="Paid by">
-        <PaidByField registration={paidByRegistration} />
-      </Field>
-      <Field label="Frequency">
-        <FrequencyField registration={frequencyRegistration} />
-      </Field>
-      {frequency === "one_time" ? (
-        <Field label="Amortize over (months)" hint="0 applies the full amount now">
-          <Input type="number" step="1" min="0" {...amortizeRegistration} />
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Amount ($)">
+          <Input type="number" step="0.01" min="0" {...amountRegistration} />
         </Field>
-      ) : null}
+        {showAttorneyFee && attorneyFeeRegistration ? (
+          <Field
+            label="Attorney fee ($)"
+            hint="Required for this filing. Uses the same payer and amortization."
+          >
+            <Input
+              type="number"
+              step="0.01"
+              min="0"
+              {...attorneyFeeRegistration}
+            />
+          </Field>
+        ) : null}
+        <Field label="Paid by">
+          <PaidByField
+            registration={paidByRegistration}
+            onPaidByChange={onPaidByChange}
+          />
+        </Field>
+        <Field label="Frequency">
+          <FrequencyField registration={frequencyRegistration} />
+        </Field>
+        {frequency === "one_time" ? (
+          <Field
+            label="Amortize over (months)"
+            hint="0 applies the full amount now"
+          >
+            <Input type="number" step="1" min="0" {...amortizeRegistration} />
+          </Field>
+        ) : null}
+      </div>
+      <ShareRatioFields
+        paidBy={paidBy}
+        shares={shares}
+        employerRegistration={employerShareRegistration}
+        employeeRegistration={employeeShareRegistration}
+        clientRegistration={clientShareRegistration}
+      />
     </div>
   );
 }

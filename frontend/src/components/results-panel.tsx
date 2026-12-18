@@ -39,6 +39,7 @@ const EXPENSE_LINES: { key: keyof ExpenseBreakdown; label: string }[] = [
   { key: "health", label: "Health (employer)" },
   { key: "immigration", label: "Immigration (employer)" },
   { key: "other", label: "Other (employer)" },
+  { key: "financing", label: "Net-term financing" },
 ];
 
 const PAYER_ROWS: {
@@ -202,8 +203,53 @@ export function ResultsPanel({ result, error, loading }: ResultsPanelProps) {
               value={money(result.break_even.hourly_billing_rate)}
             />
             <Metric
+              label="Target bill rate"
+              value={money(result.target.hourly_billing_rate)}
+            />
+            <Metric
               label="Costs beyond pay"
               value={money(result.monthly.additional_expenses)}
+            />
+            <Metric
+              label="Desired employer margin"
+              value={formatPercent(result.target.desired_employer_margin * 100)}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Net term and target</CardTitle>
+          <CardDescription>
+            Financing is interest on monthly revenue for the client payment term.
+            The target bill rate includes commissions, financing, and the desired
+            employer margin.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Metric
+              label="Net term"
+              value={`${result.financing.net_term_days} days`}
+            />
+            <Metric
+              label="Interest rate"
+              value={formatPercent(result.financing.interest_rate * 100)}
+            />
+            <Metric
+              label="Monthly financing"
+              value={money(result.financing.monthly_cost)}
+            />
+            <Metric
+              label="Desired margin met"
+              value={
+                result.target.met === null
+                  ? "—"
+                  : result.target.met
+                    ? "Yes"
+                    : "No"
+              }
             />
           </div>
         </CardContent>

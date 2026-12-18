@@ -1,5 +1,5 @@
 export type PayType = "hourly" | "salaried";
-export type PaidBy = "employer" | "employee" | "client";
+export type PaidBy = "employer" | "employee" | "client" | "shared";
 export type Frequency = "monthly" | "annual" | "one_time";
 
 export type VisaType =
@@ -33,7 +33,16 @@ export const PAID_BY_OPTIONS: { value: PaidBy; label: string }[] = [
   { value: "employer", label: "Employer" },
   { value: "employee", label: "Employee" },
   { value: "client", label: "Client" },
+  { value: "shared", label: "Shared" },
 ];
+
+export const NET_TERM_OPTIONS = [0, 15, 30, 45, 60, 90] as const;
+
+export interface PayerShares {
+  employer_share: number;
+  employee_share: number;
+  client_share: number;
+}
 
 export const FREQUENCY_OPTIONS: { value: Frequency; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -41,20 +50,21 @@ export const FREQUENCY_OPTIONS: { value: Frequency; label: string }[] = [
   { value: "one_time", label: "One-time" },
 ];
 
-export interface HealthBenefitInput {
+export interface HealthBenefitInput extends PayerShares {
   monthly_amount: number;
   paid_by: PaidBy;
 }
 
-export interface ImmigrationExpenseInput {
+export interface ImmigrationExpenseInput extends PayerShares {
   amount: number;
+  attorney_fee: number;
   frequency: Frequency;
   amortize_over_months?: number;
   paid_by: PaidBy;
   label?: string;
 }
 
-export interface AdditionalExpenseInput {
+export interface AdditionalExpenseInput extends PayerShares {
   category: string;
   name: string;
   amount: number;
@@ -106,6 +116,9 @@ export interface MarginCalculateRequest {
     i140: ImmigrationExpenseInput | null;
   };
   additional_expenses: AdditionalExpenseInput[];
+  net_term_days: number;
+  interest_rate: number;
+  desired_employer_margin: number;
 }
 
 export interface ExpenseBreakdown {
@@ -125,6 +138,7 @@ export interface ExpenseBreakdown {
   health: number;
   immigration: number;
   other: number;
+  financing: number;
 }
 
 export interface PayerCostBreakdown {
@@ -168,16 +182,27 @@ export interface MarginCalculateResponse {
   break_even: {
     hourly_billing_rate: number | null;
   };
+  financing: {
+    net_term_days: number;
+    interest_rate: number;
+    monthly_cost: number;
+  };
+  target: {
+    desired_employer_margin: number;
+    hourly_billing_rate: number | null;
+    met: boolean | null;
+  };
   status: "profitable" | "break_even" | "loss";
 }
 
-export interface HealthBenefitForm {
+export interface HealthBenefitForm extends PayerShares {
   monthly_amount: number;
   paid_by: PaidBy;
 }
 
-export interface TimedExpenseForm {
+export interface TimedExpenseForm extends PayerShares {
   amount: number;
+  attorney_fee: number;
   frequency: Frequency;
   amortize_over_months: number;
   paid_by: PaidBy;
@@ -211,6 +236,9 @@ export interface CalculatorFormValues {
   recruiter_percentage: number;
   sales_percentage: number;
   vms_percentage: number;
+  net_term_days: number;
+  interest_rate: number;
+  desired_employer_margin: number;
   health: {
     general: HealthBenefitForm;
     dental: HealthBenefitForm;
@@ -226,14 +254,30 @@ export interface CalculatorFormValues {
   additional_expenses: AdditionalExpenseForm[];
 }
 
+export function sharesForPayer(paidBy: PaidBy): PayerShares {
+  if (paidBy === "employee") {
+    return { employer_share: 0, employee_share: 100, client_share: 0 };
+  }
+  if (paidBy === "client") {
+    return { employer_share: 0, employee_share: 0, client_share: 100 };
+  }
+  if (paidBy === "shared") {
+    return { employer_share: 50, employee_share: 50, client_share: 0 };
+  }
+  return { employer_share: 100, employee_share: 0, client_share: 0 };
+}
+
 function emptyTimedExpense(
   partial: Partial<TimedExpenseForm> = {},
 ): TimedExpenseForm {
+  const paid_by = partial.paid_by ?? "employer";
   return {
     amount: 0,
+    attorney_fee: 0,
     frequency: "one_time",
     amortize_over_months: 0,
-    paid_by: "employer",
+    paid_by,
+    ...sharesForPayer(paid_by),
     ...partial,
   };
 }
@@ -258,19 +302,23 @@ export function createDefaultFormValues(): CalculatorFormValues {
     recruiter_percentage: 0,
     sales_percentage: 0,
     vms_percentage: 0,
+    net_term_days: 0,
+    interest_rate: 0,
+    desired_employer_margin: 0,
     health: {
-      general: { monthly_amount: 0, paid_by: "employer" },
-      dental: { monthly_amount: 0, paid_by: "employer" },
-      eye: { monthly_amount: 0, paid_by: "employer" },
+      general: { monthly_amount: 0, paid_by: "employer", ...sharesForPayer("employer") },
+      dental: { monthly_amount: 0, paid_by: "employer", ...sharesForPayer("employer") },
+      eye: { monthly_amount: 0, paid_by: "employer", ...sharesForPayer("employer") },
     },
     immigration: {
       h1b_premium: emptyTimedExpense({ amortize_over_months: 12 }),
-      h4: emptyTimedExpense({ paid_by: "employee" }),
+      h4: emptyTimedExpense({ paid_by: "employee", ...sharesForPayer("employee") }),
       additional_h4s: [],
       perm: emptyTimedExpense({ amortize_over_months: 36 }),
       i140: emptyTimedExpense({
         amortize_over_months: 36,
         paid_by: "client",
+        ...sharesForPayer("client"),
       }),
     },
     additional_expenses: [],
@@ -290,11 +338,14 @@ function pickRandom<T>(items: readonly T[]): T {
 function randomTimedExpense(
   partial: Partial<TimedExpenseForm> = {},
 ): TimedExpenseForm {
+  const paid_by = partial.paid_by ?? pickRandom(["employer", "employee", "client", "shared"] as const);
   return {
     amount: randomInRange(0, 3000, 0),
+    attorney_fee: randomInRange(0, 2500, 0),
     frequency: pickRandom(["monthly", "annual", "one_time"]),
     amortize_over_months: pickRandom([0, 12, 24, 36]),
-    paid_by: pickRandom(["employer", "employee", "client"] as const),
+    paid_by,
+    ...sharesForPayer(paid_by),
     ...partial,
   };
 }
@@ -331,19 +382,33 @@ export function randomFormValues(): CalculatorFormValues {
     recruiter_percentage: randomInRange(0, 8, 1),
     sales_percentage: randomInRange(0, 8, 1),
     vms_percentage: randomInRange(0, 5, 1),
+    net_term_days: pickRandom(NET_TERM_OPTIONS),
+    interest_rate: randomInRange(0, 12, 2),
+    desired_employer_margin: randomInRange(10, 30, 1),
     health: {
       general: {
         monthly_amount: randomInRange(200, 800, 0),
-        paid_by: "employer",
+        paid_by: "shared",
+        employer_share: 80,
+        employee_share: 20,
+        client_share: 0,
       },
-      dental: {
-        monthly_amount: randomInRange(0, 80, 0),
-        paid_by: pickRandom(["employer", "employee"] as const),
-      },
-      eye: {
-        monthly_amount: randomInRange(0, 40, 0),
-        paid_by: pickRandom(["employer", "employee"] as const),
-      },
+      dental: (() => {
+        const paid_by = pickRandom(["employer", "employee"] as const);
+        return {
+          monthly_amount: randomInRange(0, 80, 0),
+          paid_by,
+          ...sharesForPayer(paid_by),
+        };
+      })(),
+      eye: (() => {
+        const paid_by = pickRandom(["employer", "employee"] as const);
+        return {
+          monthly_amount: randomInRange(0, 40, 0),
+          paid_by,
+          ...sharesForPayer(paid_by),
+        };
+      })(),
     },
     immigration: {
       h1b_premium: randomTimedExpense({
@@ -393,10 +458,23 @@ function finiteNumber(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
+function toApiShares(item: PayerShares & { paid_by: PaidBy }): PayerShares {
+  const shares = item.paid_by === "shared" ? item : sharesForPayer(item.paid_by);
+  return {
+    employer_share: finiteNumber(shares.employer_share) / 100,
+    employee_share: finiteNumber(shares.employee_share) / 100,
+    client_share: finiteNumber(shares.client_share) / 100,
+  };
+}
+
 function toHealthBenefit(benefit: HealthBenefitForm): HealthBenefitInput | null {
   const monthlyAmount = finiteNumber(benefit.monthly_amount);
   if (monthlyAmount <= 0) return null;
-  return { monthly_amount: monthlyAmount, paid_by: benefit.paid_by };
+  return {
+    monthly_amount: monthlyAmount,
+    paid_by: benefit.paid_by,
+    ...toApiShares(benefit),
+  };
 }
 
 function toImmigrationExpense(
@@ -404,15 +482,18 @@ function toImmigrationExpense(
   label?: string,
 ): ImmigrationExpenseInput | null {
   const amount = finiteNumber(item.amount);
-  if (amount <= 0) return null;
+  const attorneyFee = finiteNumber(item.attorney_fee);
+  if (amount <= 0 && attorneyFee <= 0) return null;
   const months = Math.round(finiteNumber(item.amortize_over_months));
   return {
     amount,
+    attorney_fee: attorneyFee,
     frequency: item.frequency,
     ...(item.frequency === "one_time" && months > 0
       ? { amortize_over_months: months }
       : {}),
     paid_by: item.paid_by,
+    ...toApiShares(item),
     ...(label ? { label } : {}),
   };
 }
@@ -487,8 +568,12 @@ export function toApiRequest(
             ? { amortize_over_months: months }
             : {}),
           paid_by: item.paid_by,
+          ...toApiShares(item),
         },
       ];
     }),
+    net_term_days: Math.max(0, Math.round(finiteNumber(values.net_term_days))),
+    interest_rate: finiteNumber(values.interest_rate) / 100,
+    desired_employer_margin: finiteNumber(values.desired_employer_margin) / 100,
   };
 }

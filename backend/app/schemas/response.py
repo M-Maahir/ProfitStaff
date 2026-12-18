@@ -35,6 +35,7 @@ class ExpenseBreakdown(BaseModel):
     health: float = 0.0
     immigration: float = 0.0
     other: float = 0.0
+    financing: float = 0.0
 
 
 class PayerCostBreakdown(BaseModel):
@@ -75,9 +76,25 @@ class AnnualMetrics(BaseModel):
 
 
 class BreakEvenMetrics(BaseModel):
-    """Break-even billing rate accounting for revenue commissions."""
+    """Break-even billing rate accounting for revenue commissions and financing."""
 
     hourly_billing_rate: float | None
+
+
+class FinancingMetrics(BaseModel):
+    """Receivable carrying cost for the client net term."""
+
+    net_term_days: int
+    interest_rate: float
+    monthly_cost: float
+
+
+class TargetMetrics(BaseModel):
+    """Bill rate required to reach the desired employer margin."""
+
+    desired_employer_margin: float
+    hourly_billing_rate: float | None
+    met: bool | None
 
 
 class MarginCalculateResponse(BaseModel):
@@ -89,6 +106,8 @@ class MarginCalculateResponse(BaseModel):
     monthly: MonthlyMetrics
     annual: AnnualMetrics
     break_even: BreakEvenMetrics
+    financing: FinancingMetrics
+    target: TargetMetrics
     status: Literal["profitable", "break_even", "loss"]
 
     model_config = {

@@ -302,3 +302,91 @@ def test_missing_required_compensation_fields(
 ) -> None:
     response = client.post("/api/v1/calculate-margin", json=missing_field_payload)
     assert response.status_code == 422
+
+
+def test_shared_health_split_and_attorney_fee(client: TestClient) -> None:
+    payload = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "health": {
+            "general": {
+                "monthly_amount": 500,
+                "paid_by": "shared",
+                "employer_share": 0.8,
+                "employee_share": 0.2,
+                "client_share": 0,
+            }
+        },
+        "immigration": {
+            "perm": {
+                "amount": 4000,
+                "attorney_fee": 3200,
+                "frequency": "one_time",
+                "amortize_over_months": 36,
+                "paid_by": "employer",
+            }
+        },
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    supplemental = body["monthly"]["supplemental_expense_breakdown"]
+    assert supplemental["health"] == {"employer": 400.0, "employee": 100.0, "client": 0.0}
+    assert supplemental["immigration"]["employer"] == 200.0
+    assert body["monthly"]["expense_breakdown"]["health"] == 400.0
+    assert body["monthly"]["expense_breakdown"]["immigration"] == 200.0
+
+
+def test_shared_shares_must_sum_to_one(client: TestClient) -> None:
+    payload = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "health": {
+            "general": {
+                "monthly_amount": 500,
+                "paid_by": "shared",
+                "employer_share": 0.5,
+                "employee_share": 0.2,
+                "client_share": 0,
+            }
+        },
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 422
+
+
+def test_net_term_interest_and_desired_margin(client: TestClient) -> None:
+    payload = {
+        "compensation": {"pay_type": "salaried", "annual_salary": 140000},
+        "billing": {"bill_rate": 110, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "monthly_insurance": 700,
+            "workers_comp_per_hour": 0.35,
+            "admin_per_hour": 0.5,
+        },
+        "net_term_days": 30,
+        "interest_rate": 0.12,
+        "desired_employer_margin": 0.20,
+    }
+    response = client.post("/api/v1/calculate-margin", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    financing_rate = 0.12 * 30 / 365
+    expected_financing = round(17600 * financing_rate, 2)
+    assert body["financing"]["monthly_cost"] == expected_financing
+    assert body["monthly"]["expense_breakdown"]["financing"] == expected_financing
+    assert body["monthly"]["total_cost"] == round(13400.45 + 17600 * financing_rate, 2)
+    # Non-commission cost/hr stays 83.75279...; financing is a percent of the bill rate.
+    expected_break_even = round(83.75279166666667 / (1 - financing_rate), 2)
+    assert body["break_even"]["hourly_billing_rate"] == expected_break_even
+    expected_target = round(83.75279166666667 / (1 - financing_rate - 0.20), 2)
+    assert body["target"]["hourly_billing_rate"] == expected_target
+    assert body["target"]["desired_employer_margin"] == 0.20

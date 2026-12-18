@@ -79,13 +79,31 @@ class CommissionInput(BaseModel):
     vms_percentage: Annotated[float, Field(ge=0, le=1)] = 0.0
 
 
-PaidBy = Literal["employer", "employee", "client"]
+PaidBy = Literal["employer", "employee", "client", "shared"]
 Frequency = Literal["monthly", "annual", "one_time"]
+SHARE_TOLERANCE = 0.001
 
 
-class HealthBenefitInput(BaseModel):
-    monthly_amount: Annotated[float, Field(ge=0)] = 0.0
+class PayerSplitInput(BaseModel):
+    """Who pays a cost. Shares are fractions and are used only when paid_by is shared."""
+
     paid_by: PaidBy = "employer"
+    employer_share: Annotated[float, Field(ge=0, le=1)] = 1.0
+    employee_share: Annotated[float, Field(ge=0, le=1)] = 0.0
+    client_share: Annotated[float, Field(ge=0, le=1)] = 0.0
+
+    @model_validator(mode="after")
+    def validate_shared_ratio(self) -> "PayerSplitInput":
+        if self.paid_by != "shared":
+            return self
+        total = self.employer_share + self.employee_share + self.client_share
+        if abs(total - 1.0) > SHARE_TOLERANCE:
+            raise ValueError("shared payer shares must sum to 1")
+        return self
+
+
+class HealthBenefitInput(PayerSplitInput):
+    monthly_amount: Annotated[float, Field(ge=0)] = 0.0
 
 
 class HealthInput(BaseModel):
@@ -94,11 +112,11 @@ class HealthInput(BaseModel):
     eye: HealthBenefitInput | None = None
 
 
-class ImmigrationExpenseInput(BaseModel):
+class ImmigrationExpenseInput(PayerSplitInput):
     amount: Annotated[float, Field(ge=0)] = 0.0
+    attorney_fee: Annotated[float, Field(ge=0)] = 0.0
     frequency: Frequency = "one_time"
     amortize_over_months: Annotated[int | None, Field(gt=0)] = None
-    paid_by: PaidBy = "employer"
     label: str | None = None
 
 
@@ -110,13 +128,12 @@ class ImmigrationInput(BaseModel):
     i140: ImmigrationExpenseInput | None = None
 
 
-class AdditionalExpenseInput(BaseModel):
+class AdditionalExpenseInput(PayerSplitInput):
     category: str
     name: str
     amount: Annotated[float, Field(ge=0)]
     frequency: Frequency
     amortize_over_months: Annotated[int | None, Field(gt=0)] = None
-    paid_by: PaidBy = "employer"
 
 
 class MarginCalculateRequest(BaseModel):
@@ -132,6 +149,14 @@ class MarginCalculateRequest(BaseModel):
     health: HealthInput = Field(default_factory=HealthInput)
     immigration: ImmigrationInput = Field(default_factory=ImmigrationInput)
     additional_expenses: list[AdditionalExpenseInput] = Field(default_factory=list)
+    net_term_days: Annotated[int, Field(ge=0, description="Client payment term in days")] = 0
+    interest_rate: Annotated[
+        float, Field(ge=0, le=1, description="Annual interest rate as a fraction")
+    ] = 0.0
+    desired_employer_margin: Annotated[
+        float,
+        Field(ge=0, le=1, description="Target employer margin as a fraction of revenue"),
+    ] = 0.0
 
     @model_validator(mode="after")
     def validate_currency(self) -> "MarginCalculateRequest":

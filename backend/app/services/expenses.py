@@ -7,9 +7,11 @@ from app.schemas.request import (
     AdditionalExpenseInput,
     CommissionInput,
     ExpensesInput,
+    HealthBenefitInput,
     HealthInput,
     ImmigrationExpenseInput,
     ImmigrationInput,
+    PayerSplitInput,
 )
 from app.schemas.response import ExpenseBreakdown, PayerCostBreakdown, SupplementalExpenseBreakdown
 
@@ -35,11 +37,32 @@ def _monthly_amount(amount: float, frequency: str, amortize_over_months: int | N
     return amount / (amortize_over_months or 1)
 
 
-def _payer_breakdown(items: list[tuple[float, str]]) -> PayerCostBreakdown:
+def _payer_shares(split: PayerSplitInput) -> dict[str, float]:
+    if split.paid_by == "employer":
+        return {"employer": 1.0, "employee": 0.0, "client": 0.0}
+    if split.paid_by == "employee":
+        return {"employer": 0.0, "employee": 1.0, "client": 0.0}
+    if split.paid_by == "client":
+        return {"employer": 0.0, "employee": 0.0, "client": 1.0}
+    return {
+        "employer": split.employer_share,
+        "employee": split.employee_share,
+        "client": split.client_share,
+    }
+
+
+def _payer_breakdown(items: list[tuple[float, PayerSplitInput]]) -> PayerCostBreakdown:
     totals = {"employer": 0.0, "employee": 0.0, "client": 0.0}
-    for amount, payer in items:
-        totals[payer] += amount
+    for amount, split in items:
+        for payer, share in _payer_shares(split).items():
+            totals[payer] += amount * share
     return PayerCostBreakdown(**totals)
+
+
+def _immigration_monthly(item: ImmigrationExpenseInput) -> float:
+    filing = _monthly_amount(item.amount, item.frequency, item.amortize_over_months)
+    attorney = _monthly_amount(item.attorney_fee, item.frequency, item.amortize_over_months)
+    return filing + attorney
 
 
 def calculate_supplemental_expenses(
@@ -47,8 +70,8 @@ def calculate_supplemental_expenses(
     immigration: ImmigrationInput,
     additional_expenses: list[AdditionalExpenseInput],
 ) -> SupplementalExpenseBreakdown:
-    health_items = [
-        (benefit.monthly_amount, benefit.paid_by)
+    health_items: list[tuple[float, HealthBenefitInput]] = [
+        (benefit.monthly_amount, benefit)
         for benefit in (health.general, health.dental, health.eye)
         if benefit is not None
     ]
@@ -57,12 +80,9 @@ def calculate_supplemental_expenses(
         for entry in (immigration.h1b_premium, immigration.h4, immigration.perm, immigration.i140)
         if entry is not None
     ] + immigration.additional_h4s
-    immigration_items = [
-        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item.paid_by)
-        for item in immigration_entries
-    ]
+    immigration_items = [(_immigration_monthly(item), item) for item in immigration_entries]
     additional_items = [
-        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item.paid_by)
+        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item)
         for item in additional_expenses
     ]
     health_costs = _payer_breakdown(health_items)
