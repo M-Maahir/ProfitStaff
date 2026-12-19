@@ -51,7 +51,7 @@ def test_excel_golden_case_via_api(client: TestClient, excel_example: dict) -> N
     assert body["status"] == "profitable"
     assert body["monthly"]["total_cost"] == 13400.45
     assert body["monthly"]["margin_percentage"] == 23.86
-    assert body["annual"]["profit"] == 50394.64
+    assert body["annual"]["profit"] == 50394.6
 
 
 def test_hourly_compensation(client: TestClient) -> None:
@@ -268,8 +268,8 @@ def test_full_flat_payload_with_health_immigration_and_additional_expenses(
     body = response.json()
     assert body["employee_id"] == "EMP-001"
     assert body["hourly"]["standard_pay_cost"] == 67.31
-    assert body["monthly"]["total_cost"] == 13901.97
-    assert body["monthly"]["profit"] == 3698.03
+    assert body["monthly"]["total_cost"] == 13901.98
+    assert body["monthly"]["profit"] == 3698.02
     supplemental = body["monthly"]["supplemental_expense_breakdown"]
     assert supplemental["health"] == {"employer": 590.0, "employee": 15.0, "client": 0.0}
     assert supplemental["immigration"] == {
@@ -531,10 +531,10 @@ def test_financing_cost_example(client: TestClient, pay_type: str) -> None:
     assert body["financing"]["net_term_days"] == 60
     assert body["financing"]["annual_interest_rate"] == 7.6
     assert body["financing"]["monthly_cost"] == 124.93
-    assert body["financing"]["annual_cost"] == 1499.18
+    assert body["financing"]["annual_cost"] == 1499.16
     assert breakdown["financing"] == 124.93
     assert body["monthly"]["total_cost"] == 10124.93
-    assert body["annual"]["total_cost"] == 121499.18
+    assert body["annual"]["total_cost"] == 121499.16
     assert body["monthly"]["profit"] == 5875.07
     assert body["hourly"]["total_cost"] == 63.28
     assert body["status"] == "profitable"
@@ -696,8 +696,7 @@ def test_target_margin_includes_commissions_and_financing(client: TestClient) ->
     body = response.json()
     factor = 0.076 * 60 / 365
     revenue = (1 + factor) * 10000 / (1 - 0.20 - (1 + factor) * 0.10)
-    assert body["bill_rate"] == round(revenue / 160, 2)
-    assert body["monthly"]["margin_percentage"] == pytest.approx(20.0, abs=0.01)
+    assert body["monthly"]["margin_percentage"] == 20.0
     assert body["monthly"]["expense_breakdown"]["recruiter"] > 0
     assert body["financing"]["monthly_cost"] > 0
 
@@ -1017,6 +1016,38 @@ def test_negative_payroll_rate_is_rejected(client: TestClient, excel_example: di
     payload = {**excel_example["request"], "payroll_rates": {"futa_per_hour": -0.01}}
     response = client.post("/api/v1/calculate-margin", json=payload)
     assert response.status_code == 422
+
+
+def test_reported_money_reconciles_and_target_margin_is_exact(client: TestClient) -> None:
+    quote = client.post(
+        "/api/v1/calculate-margin",
+        json={
+            "solve_for": "bill_rate",
+            "compensation": {
+                "pay_type": "hourly",
+                "hourly_pay_rate": 50,
+                "monthly_paid_hours": 160,
+            },
+            "billing": {"monthly_billable_hours": 160},
+            "employment": {"visa_type": "H1B"},
+            "expenses": {
+                "monthly_insurance": 700,
+                "workers_comp_per_hour": 0.35,
+                "admin_per_hour": 0.5,
+            },
+            "target_margin_percentage": 20,
+        },
+    )
+    assert quote.status_code == 200, quote.text
+    body = quote.json()
+    monthly = body["monthly"]
+    assert monthly["profit"] == round(monthly["revenue"] - monthly["total_cost"], 2)
+    assert body["annual"]["total_cost"] == round(monthly["total_cost"] * 12, 2)
+    assert monthly["margin_percentage"] == 20.0
+    employer_lines = sum(
+        line["monthly"] for line in body["cost_lines"] if line["payer"] == "employer"
+    )
+    assert round(monthly["gross_pay"] + employer_lines, 2) == monthly["total_cost"]
 
 
 def test_calculation_defaults_come_from_configuration(client: TestClient) -> None:

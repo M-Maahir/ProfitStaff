@@ -2,6 +2,21 @@
 
 import type { ReactNode } from "react";
 
+import { FormulaLabel } from "@/components/formula-hint";
+import {
+  billingLineFormula,
+  breakEvenFormula,
+  costLineFormula,
+  employerCostsFormula,
+  grossPayFormula,
+  groupTotalFormula,
+  hourlyEquivalentFormula,
+  marginFormula,
+  profitFormula,
+  totalCostFormula,
+  type FormulaContext,
+  type FormulaDetail,
+} from "@/lib/formulas";
 import type { CostLine, MarginCalculateResponse, PayType } from "@/lib/types";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 
@@ -20,6 +35,7 @@ interface MoneyLedgerProps {
   result: MarginCalculateResponse;
   payType: PayType;
   currency: string;
+  formulas: FormulaContext;
   configureButton?: ReactNode;
 }
 
@@ -73,6 +89,7 @@ function LedgerRow({
   emphasis,
   muted,
   tone,
+  formula,
 }: {
   label: string;
   hourly: number | null;
@@ -82,6 +99,7 @@ function LedgerRow({
   emphasis?: boolean;
   muted?: boolean;
   tone?: "positive" | "negative";
+  formula?: FormulaDetail;
 }) {
   const valueClass = cn(
     "py-2 text-right tabular-nums",
@@ -93,7 +111,7 @@ function LedgerRow({
   return (
     <tr className="border-b border-line last:border-b-0">
       <td className={cn("py-2 pr-2 sm:pr-3", emphasis ? "font-semibold" : muted ? "text-muted" : "text-foreground")}>
-        {label}
+        <FormulaLabel label={label} formula={formula} />
       </td>
       <td className={valueClass}>{formatCurrency(hourly, currency)}</td>
       <td className={cn(valueClass, "pl-2 sm:pl-3")}>{formatCurrency(monthly, currency)}</td>
@@ -116,6 +134,7 @@ export function MoneyLedger({
   result,
   payType,
   currency,
+  formulas,
   configureButton,
 }: MoneyLedgerProps) {
   const hours = result.monthly_billable_hours || (
@@ -143,19 +162,25 @@ export function MoneyLedger({
 
       <div className="grid grid-cols-3 gap-3 rounded-md border border-line bg-background px-3 py-3">
         <div>
-          <p className="text-[12px] text-muted">Client billing</p>
+          <p className="text-[12px] text-muted">
+            <FormulaLabel label="Client billing" formula={billingLineFormula(formulas)} />
+          </p>
           <p className="mt-0.5 text-sm font-semibold tabular-nums">
             {formatCurrency(result.bill_rate, currency)}/hr
           </p>
         </div>
         <div>
-          <p className="text-[12px] text-muted">Company cost</p>
+          <p className="text-[12px] text-muted">
+            <FormulaLabel label="Company cost" formula={totalCostFormula(formulas)} />
+          </p>
           <p className="mt-0.5 text-sm font-semibold tabular-nums">
             {formatCurrency(result.monthly.total_cost, currency)}/mo
           </p>
         </div>
         <div>
-          <p className="text-[12px] text-muted">Break-even rate</p>
+          <p className="text-[12px] text-muted">
+            <FormulaLabel label="Break-even rate" formula={breakEvenFormula(formulas)} />
+          </p>
           <p className="mt-0.5 text-sm font-semibold tabular-nums">
             {formatCurrency(result.break_even.hourly_billing_rate, currency)}/hr
           </p>
@@ -181,6 +206,7 @@ export function MoneyLedger({
               annual={result.annual.revenue}
               currency={currency}
               emphasis
+              formula={billingLineFormula(formulas)}
             />
 
             {COST_GROUPS.map((group) => {
@@ -195,6 +221,7 @@ export function MoneyLedger({
                   monthly={monthly}
                   hours={hours}
                   currency={currency}
+                  formulas={formulas}
                 />
               );
             })}
@@ -206,6 +233,7 @@ export function MoneyLedger({
               annual={employerMonthly * 12}
               currency={currency}
               emphasis
+              formula={employerCostsFormula(formulas, employerMonthly)}
             />
 
             <SectionHeader label="Pay" />
@@ -215,6 +243,7 @@ export function MoneyLedger({
               monthly={result.monthly.gross_pay}
               annual={result.annual.gross_pay}
               currency={currency}
+              formula={grossPayFormula(formulas)}
             />
             {payType === "hourly" ? (
               <LedgerRow
@@ -224,6 +253,7 @@ export function MoneyLedger({
                 annual={result.annual.gross_pay}
                 currency={currency}
                 muted
+                formula={grossPayFormula(formulas)}
               />
             ) : (
               <LedgerRow
@@ -233,6 +263,7 @@ export function MoneyLedger({
                 annual={result.annual.gross_pay}
                 currency={currency}
                 muted
+                formula={hourlyEquivalentFormula(formulas)}
               />
             )}
 
@@ -244,6 +275,7 @@ export function MoneyLedger({
               annual={result.annual.total_cost}
               currency={currency}
               emphasis
+              formula={totalCostFormula(formulas)}
             />
             <LedgerRow
               label={result.monthly.profit < 0 ? "Loss" : "Profit"}
@@ -259,9 +291,12 @@ export function MoneyLedger({
                     ? "negative"
                     : undefined
               }
+              formula={profitFormula(formulas)}
             />
             <tr>
-              <td className="py-2 pr-3 font-semibold">Margin</td>
+              <td className="py-2 pr-3 font-semibold">
+                <FormulaLabel label="Margin" formula={marginFormula(formulas)} />
+              </td>
               <td className="py-2 text-right font-semibold tabular-nums" colSpan={3}>
                 {formatPercent(result.monthly.margin_percentage)}
               </td>
@@ -297,6 +332,7 @@ export function MoneyLedger({
                   annual={line.annual}
                   currency={currency}
                   muted
+                  formula={costLineFormula(formulas, line)}
                 />
               ))}
             </tbody>
@@ -313,12 +349,14 @@ function GroupBlock({
   monthly,
   hours,
   currency,
+  formulas,
 }: {
   label: string;
   lines: CostLine[];
   monthly: number;
   hours: number;
   currency: string;
+  formulas: FormulaContext;
 }) {
   return (
     <>
@@ -331,6 +369,7 @@ function GroupBlock({
           monthly={line.monthly}
           annual={line.annual}
           currency={currency}
+          formula={costLineFormula(formulas, line)}
         />
       ))}
       {lines.length > 1 ? (
@@ -341,6 +380,7 @@ function GroupBlock({
           annual={monthly * 12}
           currency={currency}
           emphasis
+          formula={groupTotalFormula(formulas, label, monthly)}
         />
       ) : null}
     </>

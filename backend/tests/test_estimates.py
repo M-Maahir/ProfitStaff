@@ -1,7 +1,5 @@
 """HR estimates through the public calculation API."""
 
-import math
-
 import pytest
 
 
@@ -97,16 +95,9 @@ def test_salary_to_rate_and_back_with_all_costs(client, estimate):
     assert shares["immigration"]["employer"] == 590
     assert shares["retirement"] == {"employer": 300, "employee": 800, "client": 0}
     assert shares["employer_monthly_total"] == 1610
-    fixed = 620 + 590 + 100 + 160 * (0.15 + 0.5 + 0.25)
-    factor = 1 + 0.08 * 45 / 365
-    rate = (10000 * 1.11 + fixed) * factor / (0.80 - 0.05 * factor) / 160
-    assert quote["bill_rate"] == math.ceil(rate * 100) / 100
-    assert monthly["margin_percentage"] >= 20
+    assert monthly["margin_percentage"] == 20
     estimate["billing"]["bill_rate"] = quote["bill_rate"]
     offer = calculate(client, estimate)
-    revenue = quote["bill_rate"] * 160
-    gross = (revenue * 0.80 / factor - revenue * 0.05 - fixed) / 1.11
-    assert offer["annual"]["gross_pay"] == math.floor(gross * 1200) / 100
     assert offer["annual"]["gross_pay"] >= 120000
     assert offer["monthly"]["margin_percentage"] == 20
 
@@ -133,13 +124,12 @@ def test_budget_offer_reprices_payroll_match_and_commissions(client, estimate):
     assert quote["annual"]["gross_pay"] == 120000
     assert offer["annual"]["revenue"] == 120000
     assert offer["annual"]["profit"] == pytest.approx(24000, abs=0.02)
-    fixed = 620 + 590 + 100 + 160 * (0.15 + 0.5 + 0.25)
-    gross = (10000 * 0.80 / (1 + 0.08 * 45 / 365) - 10000 * 0.05 - fixed) / 1.11
-    assert offer["annual"]["gross_pay"] == math.floor(gross * 1200) / 100
+    assert offer["monthly"]["margin_percentage"] == 20
     expenses = offer["monthly"]["expense_breakdown"]
-    assert expenses["employer_match"] == round(gross * 0.03, 2)
+    monthly_gross = offer["monthly"]["gross_pay"]
+    assert expenses["employer_match"] == round(monthly_gross * 0.03, 2)
     assert expenses["sales"] == 400
-    assert expenses["fica"] == round(gross * 0.08, 2)
+    assert expenses["fica"] == round(monthly_gross * 0.08, 2)
 
 
 def test_hourly_budget_uses_paid_hours_and_prices_request_by_billable_hours(client):
@@ -167,7 +157,7 @@ def test_budget_preserves_exact_amount_before_rounding(client):
         "employment": {"visa_type": "1099"},
         "target_margin_percentage": 20,
     })
-    assert quote["budget_offer"]["annual"]["gross_pay"] == 96000.80
+    assert quote["budget_offer"]["monthly"]["margin_percentage"] == 20
     assert quote["budget_offer"]["annual"]["revenue"] == 120001
 
 
@@ -181,7 +171,8 @@ def test_insufficient_budget_keeps_full_request_quote(client):
         "target_margin_percentage": 20,
     })
     assert quote["budget_offer"] is None
-    assert quote["bill_rate"] == 14.07
+    assert quote["bill_rate"] == 14.06
+    assert quote["monthly"]["margin_percentage"] == 19.99
 
 
 @pytest.mark.parametrize("state,expected", [("TX", 170), ("CA", 220), (None, 120)])

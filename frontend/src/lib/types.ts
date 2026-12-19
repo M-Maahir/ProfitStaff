@@ -839,8 +839,13 @@ export function toApiRequest(
 
   const solvePay = values.calculation_mode === "client_rate";
   const solveRate = values.calculation_mode === "employee_pay";
-  const target = targetMarginPercentage ??
-    (solvePay || solveRate ? values.target_margin_percentage : undefined);
+  const target =
+    targetMarginPercentage === null
+      ? undefined
+      : targetMarginPercentage ??
+        (solvePay || solveRate || values.calculation_mode === "both"
+          ? values.target_margin_percentage
+          : undefined);
   const plan = values.retirement;
   return {
     ...(solvePay

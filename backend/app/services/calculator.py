@@ -14,7 +14,8 @@ from app.schemas.response import (
     SupplementalExpenseBreakdown,
 )
 from app.services.compensation import calculate_compensation
-from app.services.profitability import calculate_profitability
+from app.services.money import as_decimal, money, round_money
+from app.services.profitability import _status_from_profit, calculate_profitability
 from app.services.revenue import calculate_revenue
 from app.services.solver import (
     UnachievableMarginError as UnachievableMarginError,
@@ -26,9 +27,7 @@ from app.services.solver import (
 
 
 def _round_money(value: float | None, digits: int = 2) -> float | None:
-    if value is None:
-        return None
-    return round(value, digits)
+    return round_money(value, digits)
 
 
 def _payroll_rates(request: MarginCalculateRequest) -> VisaPayrollRates:
@@ -140,9 +139,32 @@ def _calculate_scenario(
         employer_monthly_total=_round_money(supplemental.employer_monthly_total) or 0.0,
     )
 
-    annual_total_cost = total_monthly_cost * 12.0
-    annual_financing_cost = monthly_financing_cost * 12.0
-    annual_gross = compensation.monthly_gross_pay * 12.0
+    monthly_revenue = money(revenue.monthly_revenue)
+    monthly_gross = money(rounded_breakdown.gross_pay)
+    monthly_financing = money(rounded_breakdown.financing)
+    additional_expenses = _sum_rounded_expenses(rounded_breakdown)
+    total_monthly_cost = monthly_gross + additional_expenses
+    monthly_profit = monthly_revenue - total_monthly_cost
+    margin_percentage = None
+    if monthly_revenue > 0:
+        true_margin = monthly_profit / monthly_revenue * 100
+        margin_percentage = _round_money(true_margin)
+        # Keep a non-zero result visible when two-decimal rounding would show 0.00%.
+        if margin_percentage == 0 and monthly_profit != 0:
+            margin_percentage = float(true_margin)
+        elif margin_percentage == 0:
+            margin_percentage = 0.0
+    annual_revenue = money(revenue.annual_revenue)
+    annual_gross = money(as_decimal(compensation.monthly_gross_pay) * 12)
+    annual_total_cost = total_monthly_cost * 12
+    annual_financing_cost = monthly_financing * 12
+    annual_profit = annual_revenue - annual_total_cost
+    rounded_supplemental.employer_monthly_total = float(
+        money(rounded_supplemental.health.employer)
+        + money(rounded_supplemental.immigration.employer)
+        + money(rounded_supplemental.retirement.employer)
+        + money(rounded_supplemental.additional.employer)
+    )
     paid_hours = (
         request.compensation.monthly_paid_hours
         if isinstance(request.compensation, HourlyCompensation)
@@ -154,22 +176,24 @@ def _calculate_scenario(
             label=line.label,
             group=line.group,
             payer=line.payer,
-            monthly=_round_money(line.monthly) or 0.0,
-            annual=_round_money(line.monthly * 12.0) or 0.0,
-            hourly=_round_money(line.monthly / hours) if hours > 0 else None,
+            monthly=(line_monthly := _round_money(line.monthly) or 0.0),
+            annual=float(money(line_monthly) * 12),
+            hourly=_round_money(as_decimal(line_monthly) / as_decimal(hours)) if hours > 0 else None,
         )
         for line in expenses.cost_lines
         if _round_money(line.monthly)
     ]
-    if monthly_financing_cost:
+    if monthly_financing:
         cost_lines.append(CostLine(
             key="financing",
             label="Financing Cost",
             group="financing",
-            monthly=_round_money(monthly_financing_cost) or 0.0,
-            annual=_round_money(annual_financing_cost) or 0.0,
-            hourly=_round_money(monthly_financing_cost / hours) if hours > 0 else None,
+            monthly=float(monthly_financing),
+            annual=float(annual_financing_cost),
+            hourly=_round_money(monthly_financing / as_decimal(hours)) if hours > 0 else None,
         ))
+    hourly_total_cost = _round_money(total_monthly_cost / as_decimal(hours)) if hours > 0 else None
+    hourly_profit = _round_money(monthly_profit / as_decimal(hours)) if hours > 0 else None
 
     return MarginCalculateResponse(
         employee_id=request.employee_id,
@@ -179,38 +203,59 @@ def _calculate_scenario(
         monthly_paid_hours=paid_hours,
         hourly=HourlyMetrics(
             standard_pay_cost=_round_money(compensation.standard_pay_cost_per_hour),
-            effective_pay_cost=_round_money(compensation.effective_pay_cost_per_hour),
-            total_cost=_round_money(total_cost_per_hour),
-            profit=_round_money(profitability.profit_per_hour),
+            effective_pay_cost=_round_money(monthly_gross / as_decimal(hours)) if hours > 0 else None,
+            total_cost=hourly_total_cost,
+            profit=hourly_profit,
         ),
         monthly=MonthlyMetrics(
-            revenue=_round_money(revenue.monthly_revenue) or 0.0,
-            gross_pay=_round_money(compensation.monthly_gross_pay) or 0.0,
-            additional_expenses=_round_money(
-                expenses.additional_expenses + monthly_financing_cost
-            )
-            or 0.0,
-            total_cost=_round_money(total_monthly_cost) or 0.0,
-            profit=_round_money(profitability.monthly_profit) or 0.0,
-            margin_percentage=_round_money(profitability.margin_percentage),
+            revenue=float(monthly_revenue),
+            gross_pay=float(monthly_gross),
+            additional_expenses=float(additional_expenses),
+            total_cost=float(total_monthly_cost),
+            profit=float(monthly_profit),
+            margin_percentage=margin_percentage,
             expense_breakdown=rounded_breakdown,
             supplemental_expense_breakdown=rounded_supplemental,
         ),
         annual=AnnualMetrics(
-            revenue=_round_money(revenue.annual_revenue) or 0.0,
-            gross_pay=_round_money(annual_gross) or 0.0,
-            total_cost=_round_money(annual_total_cost) or 0.0,
-            profit=_round_money(profitability.annual_profit) or 0.0,
+            revenue=float(annual_revenue),
+            gross_pay=float(annual_gross),
+            total_cost=float(annual_total_cost),
+            profit=float(annual_profit),
         ),
         financing=FinancingMetrics(
             net_term_days=billing.net_term_days,
             annual_interest_rate=billing.annual_interest_rate,
-            monthly_cost=_round_money(monthly_financing_cost) or 0.0,
-            annual_cost=_round_money(annual_financing_cost) or 0.0,
+            monthly_cost=float(monthly_financing),
+            annual_cost=float(annual_financing_cost),
         ),
         break_even=BreakEvenMetrics(
             hourly_billing_rate=_round_money(profitability.break_even_hourly_rate),
         ),
-        status=profitability.status,
+        status=_status_from_profit(float(monthly_profit)),
         cost_lines=cost_lines,
     )
+
+
+def _sum_rounded_expenses(breakdown: object):
+    """Sum employer costs after each component has been rounded to cents."""
+    names = (
+        "insurance",
+        "fica",
+        "futa",
+        "suta",
+        "workers_comp",
+        "pto",
+        "retirement",
+        "employer_match",
+        "admin",
+        "visa",
+        "recruiter",
+        "sales",
+        "vms",
+        "health",
+        "immigration",
+        "other",
+        "financing",
+    )
+    return sum((money(getattr(breakdown, name)) for name in names), start=money(0))

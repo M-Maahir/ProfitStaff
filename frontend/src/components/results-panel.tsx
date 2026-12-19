@@ -7,6 +7,7 @@ import {
   currentCostDraft,
   defaultCostDraft,
 } from "@/components/cost-rates-dialog";
+import { FormulaHint, FormulaLabel } from "@/components/formula-hint";
 import { MoneyLedger } from "@/components/money-ledger";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +17,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import type {
   CalculationMode,
   CalculatorFormValues,
@@ -27,18 +27,28 @@ import type {
   PayrollRateOverride,
   SupplementalExpenseBreakdown,
 } from "@/lib/types";
+import {
+  budgetOfferFormula,
+  clientRateFormula,
+  employerTotalFormula,
+  fullRequestRateFormula,
+  hourlyEquivalentFormula,
+  marginFormula,
+  payFormula,
+  profitFormula,
+  revenueFormula,
+  totalCostFormula,
+  whoPaysFormula,
+  type FormulaContext,
+  type FormulaDetail,
+} from "@/lib/formulas";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 
 interface ResultsPanelProps {
   result: MarginCalculateResponse | null;
   error: string | null;
   loading: boolean;
-  marginDraft: string | null;
-  onMarginDraftChange: (value: string) => void;
-  canApply: boolean;
   applying: boolean;
-  onApply: () => void;
-  marginNotice: { target: number; achieved: number | null } | null;
   calculationMode: CalculationMode;
   payType: PayType;
   visaRates: Record<string, PayrollRateOverride> | null;
@@ -84,15 +94,19 @@ function Metric({
   value,
   tone,
   emphasis,
+  formula,
 }: {
   label: string;
   value: string;
   tone?: "positive" | "negative";
   emphasis?: boolean;
+  formula?: FormulaDetail;
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-[13px] text-muted">{label}</p>
+      <p className="text-[13px] text-muted">
+        <FormulaLabel label={label} formula={formula} />
+      </p>
       <p
         className={cn(
           "mt-0.5 tabular-nums font-semibold",
@@ -113,43 +127,33 @@ function MetricGrid({ children }: { children: React.ReactNode }) {
 function ProfitabilityBlock({
   result,
   money,
-  marginDraft,
-  error,
-  onMarginDraftChange,
-  canApply,
-  applying,
-  onApply,
-  marginNotice,
+  formulas,
 }: {
   result: MarginCalculateResponse;
   money: (value: number | null | undefined) => string;
-  marginDraft: string | null;
-  error: string | null;
-  onMarginDraftChange: (value: string) => void;
-  canApply: boolean;
-  applying: boolean;
-  onApply: () => void;
-  marginNotice: { target: number; achieved: number | null } | null;
+  formulas: FormulaContext;
 }) {
   return (
     <MetricGrid>
-      <Metric label="Revenue" value={money(result.monthly.revenue)} />
-      <Metric label="Total Cost" value={money(result.monthly.total_cost)} emphasis />
+      <Metric label="Revenue" value={money(result.monthly.revenue)} formula={revenueFormula(formulas)} />
+      <Metric
+        label="Total Cost"
+        value={money(result.monthly.total_cost)}
+        emphasis
+        formula={totalCostFormula(formulas)}
+      />
       <Metric
         label="Monthly Profit"
         value={money(result.monthly.profit)}
         tone={profitTone(result.monthly.profit)}
         emphasis
+        formula={profitFormula(formulas)}
       />
-      <MarginInput
-        margin={result.monthly.margin_percentage}
-        draft={marginDraft}
-        error={error}
-        onDraftChange={onMarginDraftChange}
-        canApply={canApply}
-        applying={applying}
-        onApply={onApply}
-        notice={marginNotice}
+      <Metric
+        label="Margin"
+        value={formatPercent(result.monthly.margin_percentage)}
+        emphasis
+        formula={marginFormula(formulas)}
       />
     </MetricGrid>
   );
@@ -160,25 +164,13 @@ function BudgetOfferCard({
   payType,
   money,
   result,
-  marginDraft,
-  error,
-  onMarginDraftChange,
-  canApply,
-  applying,
-  onApply,
-  marginNotice,
+  formulas,
 }: {
   quote: MarginCalculateResponse;
   payType: PayType;
   money: (value: number | null | undefined) => string;
   result: MarginCalculateResponse;
-  marginDraft: string | null;
-  error: string | null;
-  onMarginDraftChange: (value: string) => void;
-  canApply: boolean;
-  applying: boolean;
-  onApply: () => void;
-  marginNotice: { target: number; achieved: number | null } | null;
+  formulas: FormulaContext;
 }) {
   const offer = quote.budget_offer;
   const hourly = payType === "hourly";
@@ -202,6 +194,11 @@ function BudgetOfferCard({
                   {money(offered)}
                 </span>
                 <span className="text-base text-white/80">{unit}</span>
+                <FormulaHint
+                  label={hourly ? "Hourly pay you can offer" : "Annual salary you can offer"}
+                  formula={budgetOfferFormula(formulas)}
+                  tone="onPrimary"
+                />
               </p>
               <p className="mt-2 text-sm text-white/90">
                 {money(offer.monthly.gross_pay)} gross per month · {formatPercent(offer.monthly.margin_percentage)} profit margin
@@ -209,16 +206,60 @@ function BudgetOfferCard({
             </div>
             <dl className="space-y-2 text-sm tabular-nums">
               <div className="flex justify-between gap-3">
-                <dt>Annual budget</dt><dd>{money(offer.annual.revenue)}</dd>
+                <dt>
+                  <FormulaLabel
+                    label="Annual budget"
+                    formula={{
+                      title: "Annual budget",
+                      expression: "Monthly revenue × 12",
+                      steps: [
+                        `Monthly revenue = ${money(offer.monthly.revenue)}`,
+                        `${money(offer.monthly.revenue)} × 12 = ${money(offer.annual.revenue)}`,
+                      ],
+                      result: money(offer.annual.revenue),
+                      note: "The requested pay is treated as the monthly budget, then priced as a billing rate.",
+                    }}
+                  />
+                </dt>
+                <dd>{money(offer.annual.revenue)}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt>Employer expenses</dt><dd>− {money(offer.annual.total_cost - offer.annual.gross_pay)}</dd>
+                <dt>
+                  <FormulaLabel
+                    label="Employer expenses"
+                    formula={{
+                      title: "Employer expenses",
+                      expression: "Total cost − gross pay",
+                      steps: [
+                        `${money(offer.annual.total_cost)} − ${money(offer.annual.gross_pay)} = ${money(offer.annual.total_cost - offer.annual.gross_pay)}`,
+                      ],
+                      result: money(offer.annual.total_cost - offer.annual.gross_pay),
+                    }}
+                  />
+                </dt>
+                <dd>− {money(offer.annual.total_cost - offer.annual.gross_pay)}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt>Company profit</dt><dd>− {money(offer.annual.profit)}</dd>
+                <dt>
+                  <FormulaLabel
+                    label="Company profit"
+                    formula={{
+                      title: "Company profit",
+                      expression: "Annual revenue − annual total cost",
+                      steps: [
+                        `${money(offer.annual.revenue)} − ${money(offer.annual.total_cost)} = ${money(offer.annual.profit)}`,
+                      ],
+                      result: money(offer.annual.profit),
+                    }}
+                  />
+                </dt>
+                <dd>− {money(offer.annual.profit)}</dd>
               </div>
               <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold">
-                <dt>Annual gross pay</dt><dd>{money(offer.annual.gross_pay)}</dd>
+                <dt>
+                  <FormulaLabel label="Annual gross pay" formula={budgetOfferFormula(formulas)} />
+                </dt>
+                <dd>{money(offer.annual.gross_pay)}</dd>
               </div>
             </dl>
           </>
@@ -228,24 +269,19 @@ function BudgetOfferCard({
           </p>
         )}
         <div className="rounded-md border border-line bg-selected px-3 py-3">
-          <p className="text-sm font-semibold">Client rate to pay the full request</p>
+          <p className="text-sm font-semibold">
+            <FormulaLabel
+              label="Client rate to pay the full request"
+              formula={fullRequestRateFormula(formulas)}
+            />
+          </p>
           <p className="mt-1 text-xl font-semibold tabular-nums">{money(quote.bill_rate)}/hour</p>
           <p className="mt-1 text-xs leading-5 text-muted">
             At this rate you can pay {money(requested)}{unit}, cover employer expenses
             and meet the target margin.
           </p>
         </div>
-        <ProfitabilityBlock
-          result={result}
-          money={money}
-          marginDraft={marginDraft}
-          error={error}
-          onMarginDraftChange={onMarginDraftChange}
-          canApply={canApply}
-          applying={applying}
-          onApply={onApply}
-          marginNotice={marginNotice}
-        />
+        <ProfitabilityBlock result={result} money={money} formulas={formulas} />
       </CardContent>
     </Card>
   );
@@ -257,26 +293,14 @@ function OfferCard({
   payType,
   money,
   statusLabel,
-  marginDraft,
-  error,
-  onMarginDraftChange,
-  canApply,
-  applying,
-  onApply,
-  marginNotice,
+  formulas,
 }: {
   result: MarginCalculateResponse;
   mode: CalculationMode;
   payType: PayType;
   money: (value: number | null | undefined) => string;
   statusLabel: string;
-  marginDraft: string | null;
-  error: string | null;
-  onMarginDraftChange: (value: string) => void;
-  canApply: boolean;
-  applying: boolean;
-  onApply: () => void;
-  marginNotice: { target: number; achieved: number | null } | null;
+  formulas: FormulaContext;
 }) {
   const hourlyPay = result.hourly.standard_pay_cost;
   const annualPay = result.annual.gross_pay;
@@ -324,6 +348,7 @@ function OfferCard({
               {money(amount)}
             </span>
             <span className="text-base font-medium text-white/80">{unit}</span>
+            <FormulaHint label={headline} formula={payFormula(formulas)} tone="onPrimary" />
           </p>
           <p className="mt-2 text-sm text-white/85">{supporting}</p>
           <div className="mt-3 flex items-center gap-2.5">
@@ -338,95 +363,24 @@ function OfferCard({
             <span className="text-xl font-semibold tabular-nums leading-none">
               {money(Math.abs(profit))}
             </span>
+            <FormulaHint label={profitLabel} formula={profitFormula(formulas)} tone="onPrimary" />
           </div>
         </div>
         <MetricGrid>
-          <Metric label="Client Hourly Rate" value={money(clientRate)} />
+          <Metric
+            label="Client Hourly Rate"
+            value={money(clientRate)}
+            formula={clientRateFormula(formulas)}
+          />
           <Metric
             label={payType === "hourly" ? "Annual Salary" : "Hourly Equivalent"}
             value={money(payType === "hourly" ? annualPay : hourlyPay)}
+            formula={hourlyEquivalentFormula(formulas)}
           />
         </MetricGrid>
-        <ProfitabilityBlock
-          result={result}
-          money={money}
-          marginDraft={marginDraft}
-          error={error}
-          onMarginDraftChange={onMarginDraftChange}
-          canApply={canApply}
-          applying={applying}
-          onApply={onApply}
-          marginNotice={marginNotice}
-        />
+        <ProfitabilityBlock result={result} money={money} formulas={formulas} />
       </CardContent>
     </Card>
-  );
-}
-
-function MarginInput({
-  margin,
-  draft,
-  error,
-  onDraftChange,
-  canApply,
-  applying,
-  onApply,
-  notice,
-}: {
-  margin: number | null;
-  draft: string | null;
-  error: string | null;
-  onDraftChange: (value: string) => void;
-  canApply: boolean;
-  applying: boolean;
-  onApply: () => void;
-  notice: { target: number; achieved: number | null } | null;
-}) {
-  const shown = draft ?? (margin == null ? "" : margin.toFixed(2));
-  const achievedText =
-    notice?.achieved == null ? "—" : `${notice.achieved.toFixed(2)}%`;
-  const differs =
-    notice?.achieved != null && Math.abs(notice.achieved - notice.target) >= 0.005;
-
-  return (
-    <div className="col-span-2">
-      <p className="text-[13px] text-muted">Margin</p>
-      <div className="mt-1 flex items-center gap-2">
-        <div className="relative w-28">
-          <Input
-            type="text"
-            inputMode="decimal"
-            aria-label="Margin"
-            value={shown}
-            onChange={(event) => onDraftChange(event.target.value)}
-            className="pr-7 text-right tabular-nums"
-          />
-          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-foreground">
-            %
-          </span>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          disabled={!canApply || applying}
-          onClick={onApply}
-        >
-          {applying ? "Applying…" : "Apply"}
-        </Button>
-      </div>
-      {error ? <p className="mt-1 text-xs text-negative">{error}</p> : null}
-      {!error && notice ? (
-        <div className="mt-1 text-xs text-positive">
-          <p>Margin updated successfully.</p>
-          {differs ? (
-            <p>
-              Achieved margin: {achievedText}. The {notice.target}% target differs
-              because the calculated amount is rounded to cents.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
   );
 }
 
@@ -438,12 +392,7 @@ export function ResultsPanel({
   result: quote,
   error,
   loading,
-  marginDraft,
-  onMarginDraftChange,
-  canApply,
   applying,
-  onApply,
-  marginNotice,
   calculationMode,
   payType,
   visaRates,
@@ -472,7 +421,7 @@ export function ResultsPanel({
         <CardHeader>
           <CardTitle>Results</CardTitle>
           <CardDescription className={error ? "text-negative" : undefined}>
-            {error ?? "Calculate to see profit, margin, cost, and break-even."}
+            {error ?? "Results update as you edit the calculator."}
           </CardDescription>
         </CardHeader>
       </Card>
@@ -493,6 +442,17 @@ export function ResultsPanel({
   const hasSupplemental = PAYER_ROWS.some((row) =>
     payerHasAmount(supplemental[row.key]),
   );
+  const form = readForm();
+  const table = form && visaRates ? visaRates[form.visa_type] : null;
+  const formulas: FormulaContext = {
+    result,
+    quote,
+    form,
+    payroll: readPayroll() ?? table ?? null,
+    payType,
+    mode: calculationMode,
+    currency,
+  };
 
   function openRateEditor() {
     const values = readForm();
@@ -516,6 +476,13 @@ export function ResultsPanel({
 
   return (
     <div className="space-y-4">
+      {error ? (
+        <Card className="border-negative">
+          <CardHeader>
+            <CardDescription className="text-negative">{error}</CardDescription>
+          </CardHeader>
+        </Card>
+      ) : null}
       {employeePay ? (
         <>
           <BudgetOfferCard
@@ -523,13 +490,7 @@ export function ResultsPanel({
             payType={payType}
             money={money}
             result={result}
-            marginDraft={marginDraft}
-            error={error}
-            onMarginDraftChange={onMarginDraftChange}
-            canApply={canApply}
-            applying={applying}
-            onApply={onApply}
-            marginNotice={marginNotice}
+            formulas={formulas}
           />
           <h2 className="text-base font-semibold">
             {quote.budget_offer ? "Offer breakdown" : "Full request breakdown"}
@@ -542,13 +503,7 @@ export function ResultsPanel({
           payType={payType}
           money={money}
           statusLabel={statusLabel}
-          marginDraft={marginDraft}
-          error={error}
-          onMarginDraftChange={onMarginDraftChange}
-          canApply={canApply}
-          applying={applying}
-          onApply={onApply}
-          marginNotice={marginNotice}
+          formulas={formulas}
         />
       )}
 
@@ -558,6 +513,7 @@ export function ResultsPanel({
             result={result}
             payType={payType}
             currency={currency}
+            formulas={formulas}
             configureButton={(
               <Button
                 type="button"
@@ -599,7 +555,18 @@ export function ResultsPanel({
                     const costs = supplemental[row.key];
                     return (
                       <tr key={row.key} className="border-b border-line">
-                        <td className="py-2.5 pr-3 text-foreground">{row.label}</td>
+                        <td className="py-2.5 pr-3 text-foreground">
+                          <FormulaLabel
+                            label={row.label}
+                            formula={whoPaysFormula(
+                              formulas,
+                              row.label,
+                              costs.employer,
+                              costs.employee,
+                              costs.client,
+                            )}
+                          />
+                        </td>
                         <td className="py-2.5 text-right font-semibold tabular-nums text-foreground">
                           {money(costs.employer)}
                         </td>
@@ -614,7 +581,10 @@ export function ResultsPanel({
                   })}
                   <tr className="bg-selected">
                     <td className="px-2 py-2.5 font-semibold text-foreground">
-                      Employer Total
+                      <FormulaLabel
+                        label="Employer Total"
+                        formula={employerTotalFormula(formulas)}
+                      />
                     </td>
                     <td className="py-2.5 pr-0 text-right text-base font-semibold tabular-nums text-foreground">
                       {money(supplemental.employer_monthly_total)}

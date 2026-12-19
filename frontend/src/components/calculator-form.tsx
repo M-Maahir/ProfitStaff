@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useFieldArray, useForm, type UseFormRegister } from "react-hook-form";
 
+import { FormulaHint } from "@/components/formula-hint";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -33,16 +34,23 @@ import {
   type PaidBy,
   type TimedExpenseForm,
 } from "@/lib/types";
+import { targetMarginFormula, type FormulaDetail } from "@/lib/formulas";
 import { cn } from "@/lib/utils";
 
 interface CalculatorFormProps {
   onSubmit: (
     values: CalculatorFormValues,
-    options?: { ignoreTargetMargin?: boolean; fromApply?: boolean },
+    options?: { ignoreTargetMargin?: boolean; live?: boolean },
   ) => void;
   loading: boolean;
-  solvedValues: { rate?: number; salary?: number; hourly?: number; target?: number; nonce: number } | null;
-  onRegisterApply?: (apply: () => void) => void;
+  solvedValues: {
+    rate?: number;
+    salary?: number;
+    hourly?: number;
+    target?: number;
+    margin?: number;
+    nonce: number;
+  } | null;
   onRegisterRates?: (editor: {
     read: () => CalculatorFormValues;
     writeExpenses: (draft: {
@@ -69,15 +77,20 @@ function Field({
   children,
   hint,
   className,
+  formula,
 }: {
   label: string;
   children: React.ReactNode;
   hint?: string;
   className?: string;
+  formula?: FormulaDetail;
 }) {
   return (
     <div className={cn("space-y-1.5", className)}>
-      <Label>{label}</Label>
+      <div className="flex items-center gap-1">
+        <Label>{label}</Label>
+        <FormulaHint label={label} formula={formula} />
+      </div>
       {children}
       {hint ? <p className="text-xs text-muted">{hint}</p> : null}
     </div>
@@ -419,7 +432,6 @@ export function CalculatorForm({
   onSubmit,
   loading,
   solvedValues,
-  onRegisterApply,
   onRegisterRates,
   onVisaType,
   actionsContainer,
@@ -519,25 +531,54 @@ export function CalculatorForm({
   const dependentH4s =
     dependentH4Key === "h1_transfer_additional_h4s" ? transferAdditionalH4s : additionalH4s;
 
+  const skipLiveRef = useRef(false);
+  const lastLiveKeyRef = useRef<string | null>(null);
+  const lastLiveValuesRef = useRef<CalculatorFormValues | null>(null);
+  const onSubmitRef = useRef(onSubmit);
+  onSubmitRef.current = onSubmit;
+  const liveValues = watch();
+  const liveKey = JSON.stringify(liveValues);
+
   useEffect(() => {
     if (!solvedValues) return;
-    const { rate, salary, hourly, target } = solvedValues;
+    skipLiveRef.current = true;
+    const { rate, salary, hourly, target, margin } = solvedValues;
     if (rate != null) setValue("bill_rate", rate);
     if (salary != null) setValue("annual_salary", salary);
     if (hourly != null) setValue("hourly_pay_rate", hourly);
     if (target != null) setValue("target_margin_percentage", target);
-  }, [solvedValues, setValue]);
-
-  const onSubmitRef = useRef(onSubmit);
-  onSubmitRef.current = onSubmit;
+    if (margin != null) setValue("target_margin_percentage", margin);
+    const nextValues = getValues();
+    lastLiveKeyRef.current = JSON.stringify(nextValues);
+    lastLiveValuesRef.current = nextValues;
+    const timer = window.setTimeout(() => {
+      skipLiveRef.current = false;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [getValues, solvedValues, setValue]);
 
   useEffect(() => {
-    onRegisterApply?.(() => {
-      void handleSubmit((values) =>
-        onSubmitRef.current(values, { fromApply: true }),
-      )();
-    });
-  }, [handleSubmit, onRegisterApply]);
+    if (skipLiveRef.current) return;
+    if (liveKey === lastLiveKeyRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (skipLiveRef.current || liveKey === lastLiveKeyRef.current) return;
+      void handleSubmit((values) => {
+        const previous = lastLiveValuesRef.current;
+        const targetChanged =
+          previous != null &&
+          previous.calculation_mode === "both" &&
+          values.calculation_mode === "both" &&
+          previous.target_margin_percentage !== values.target_margin_percentage;
+        lastLiveKeyRef.current = JSON.stringify(values);
+        lastLiveValuesRef.current = values;
+        onSubmitRef.current(values, {
+          live: true,
+          ignoreTargetMargin: values.calculation_mode === "both" && !targetChanged,
+        });
+      })();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [handleSubmit, liveKey]);
 
   const fillRandomly = () => {
     const values = randomFormValues();
@@ -576,7 +617,17 @@ export function CalculatorForm({
   return (
     <form
       id="margin-form"
-      onSubmit={handleSubmit((values) => onSubmit(values))}
+      onSubmit={handleSubmit((values) => {
+        const previous = lastLiveValuesRef.current;
+        const targetChanged =
+          previous != null &&
+          previous.calculation_mode === "both" &&
+          values.calculation_mode === "both" &&
+          previous.target_margin_percentage !== values.target_margin_percentage;
+        onSubmit(values, {
+          ignoreTargetMargin: values.calculation_mode === "both" && !targetChanged,
+        });
+      })}
       className="min-w-0 space-y-4"
     >
       <Card>
@@ -622,7 +673,7 @@ export function CalculatorForm({
                 ? "Use the requested pay as your total budget. See what you can offer after costs and profit, then the client rate needed to pay the full request."
                 : calculationMode === "client_rate"
                   ? "Find the maximum pay that fits the client rate after expenses and target profit."
-                  : "Enter employee pay and the client billing rate. Profit uses both amounts."}
+                  : "Enter employee pay and the client billing rate. Change the target margin to update the billing rate."}
             </p>
           </div>
 
@@ -730,12 +781,18 @@ export function CalculatorForm({
             </Field>
           </div>
 
-          {calculationMode !== "both" && (
-            <Field label="Target profit margin (%)" hint="Percent of client revenue. Enter 0 for break-even.">
-              <Input type="number" min="0" max="99.99" step="0.01" required
-                {...register("target_margin_percentage", { valueAsNumber: true })} />
-            </Field>
-          )}
+          <Field
+            label="Target profit margin (%)"
+            formula={targetMarginFormula()}
+            hint={
+              calculationMode === "both"
+                ? "Percent of client revenue. Changing this updates the client billing rate."
+                : "Percent of client revenue. Enter 0 for break-even."
+            }
+          >
+            <Input type="number" min="0" max="99.99" step="0.01" required
+              {...register("target_margin_percentage", { valueAsNumber: true })} />
+          </Field>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Net Term (Days)">

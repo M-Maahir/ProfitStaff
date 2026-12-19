@@ -1,11 +1,13 @@
 """Solve for one missing input with the same cost model used for reporting."""
 
 import math
+from collections.abc import Callable
 
 from app.domain.visa_rates import VisaPayrollRates
 from app.schemas.request import HourlyCompensation, MarginCalculateRequest, SalariedCompensation
 from app.services.compensation import calculate_compensation
 from app.services.expenses import ExpenseResult, calculate_expenses
+from app.services.money import CENT, money, round_money
 
 
 class UnachievableMarginError(ValueError):
@@ -111,9 +113,16 @@ def resolve_solve(request: MarginCalculateRequest, rates: VisaPayrollRates) -> M
             current_bill_rate=billing.bill_rate or 0,
             target_margin_percentage=target,
         )
-        # Preserve nearest-cent rounding for the original two-input margin editor.
-        # For a new quote, round up so the offer covers the requested margin.
-        rate = round(rate, 2) if billing.bill_rate is not None else math.ceil(rate * 100 - 1e-8) / 100
+        rate = _select_cent(
+            rate,
+            target=target,
+            report=lambda candidate: _reported_monthly(
+                request.model_copy(
+                    update={"billing": billing.model_copy(update={"bill_rate": candidate})}
+                )
+            ),
+            prefer="lowest",
+        )
         if rate <= 0:
             raise UnachievableMarginError("No positive billing rate meets that margin.")
         return request.model_copy(update={"billing": billing.model_copy(update={"bill_rate": rate})})
@@ -140,9 +149,79 @@ def resolve_solve(request: MarginCalculateRequest, rates: VisaPayrollRates) -> M
             "The client rate cannot cover expenses and the target margin with positive pay. "
             "Raise the rate or reduce expenses or the target margin."
         )
-    amount = math.floor(amount * 100 + 1e-8) / 100
-    if paid is None:
-        compensation = SalariedCompensation(annual_salary=amount)
-    else:
-        compensation = HourlyCompensation(hourly_pay_rate=amount, monthly_paid_hours=paid)
-    return request.model_copy(update={"compensation": compensation})
+
+    def compensation_for(candidate: float) -> HourlyCompensation | SalariedCompensation:
+        if paid is None:
+            return SalariedCompensation(annual_salary=candidate)
+        return HourlyCompensation(hourly_pay_rate=candidate, monthly_paid_hours=paid)
+
+    amount = _select_cent(
+        amount,
+        target=target,
+        report=lambda candidate: _reported_monthly(
+            request.model_copy(update={"compensation": compensation_for(candidate)})
+        ),
+        prefer="highest",
+    )
+    if amount < 0.01:
+        raise UnaffordablePayError(
+            "The client rate cannot cover expenses and the target margin with positive pay. "
+            "Raise the rate or reduce expenses or the target margin."
+        )
+    return request.model_copy(update={"compensation": compensation_for(amount)})
+
+
+def _reported_monthly(request: MarginCalculateRequest):
+    """Price a fully specified request with the same rounding used in results."""
+    from app.services.calculator import calculate_margin
+
+    priced = request.model_copy(
+        update={
+            "solve_for": "margin",
+            "target_margin_percentage": None,
+            "desired_employer_margin": None,
+            "include_budget_offer": False,
+        }
+    )
+    return calculate_margin(priced).monthly
+
+
+def _select_cent(
+    exact: float,
+    *,
+    target: float,
+    report: Callable[[float], object],
+    prefer: str,
+) -> float:
+    """Pick the cent whose reported margin is closest to the target.
+
+    When several cents display the target, pay keeps the highest amount and a
+    billing rate keeps the lowest.
+    """
+    center = money(exact)
+    candidates = [
+        float(center + CENT * offset)
+        for offset in range(-20, 21)
+        if center + CENT * offset > 0
+    ]
+    scored: list[tuple[float, float, float | None]] = []
+    for candidate in candidates:
+        monthly = report(candidate)
+        revenue = monthly.revenue
+        true_margin = (monthly.profit / revenue * 100.0) if revenue > 0 else 0.0
+        scored.append((candidate, true_margin, monthly.margin_percentage))
+    if not scored:
+        raise UnachievableMarginError(
+            "That margin cannot be reached with the current pay, expenses, and commissions."
+        )
+    displayed_target = round_money(target)
+    matching = [
+        item
+        for item in scored
+        if item[2] is not None and round_money(item[2]) == displayed_target
+    ]
+    pool = matching or scored
+    best_distance = min(abs(item[1] - target) for item in pool)
+    tied = [item for item in pool if abs(abs(item[1] - target) - best_distance) <= 1e-9]
+    chosen = min(tied, key=lambda item: item[0]) if prefer == "lowest" else max(tied, key=lambda item: item[0])
+    return chosen[0]

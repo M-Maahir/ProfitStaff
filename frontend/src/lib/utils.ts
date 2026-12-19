@@ -25,5 +25,9 @@ export function formatCurrency(
 
 export function formatPercent(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
-  return `${value.toFixed(2)}%`;
+  const twoDecimals = value.toFixed(2);
+  if ((twoDecimals === "0.00" || twoDecimals === "-0.00") && value !== 0) {
+    return `${value.toFixed(4)}%`;
+  }
+  return `${twoDecimals}%`;
 }

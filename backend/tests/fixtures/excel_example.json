@@ -42,8 +42,8 @@
     "annual": {
       "revenue": 211200.0,
       "gross_pay": 140000.0,
-      "total_cost": 160805.36,
-      "profit": 50394.64
+      "total_cost": 160805.4,
+      "profit": 50394.6
     },
     "break_even": {
       "hourly_billing_rate": 83.75
