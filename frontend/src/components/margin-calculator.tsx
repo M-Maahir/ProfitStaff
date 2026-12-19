@@ -197,7 +197,7 @@ export function MarginCalculator() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-x-hidden lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
         <div className="min-w-0 pb-4 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
           <CalculatorForm
             onSubmit={handleSubmit}
@@ -227,7 +227,7 @@ export function MarginCalculator() {
       </div>
       <div
         ref={actionsRef}
-        className="flex shrink-0 flex-wrap justify-end gap-3 border-t border-line bg-background py-3"
+        className="sticky bottom-0 z-20 flex shrink-0 flex-wrap justify-stretch gap-3 border-t border-line bg-background py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-end"
       />
     </div>
   );

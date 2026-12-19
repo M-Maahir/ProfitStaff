@@ -697,6 +697,7 @@ export function CalculatorForm({
                 required
                 step="0.01"
                 min="0.01"
+                defaultValue={140000}
                 {...register("annual_salary", { valueAsNumber: true })}
               />
             </Field>
@@ -720,6 +721,7 @@ export function CalculatorForm({
                     required
                     step="0.01"
                     min="0.01"
+                    defaultValue={65}
                     {...register("hourly_pay_rate", { valueAsNumber: true })}
                   />
                 </Field>
@@ -737,6 +739,7 @@ export function CalculatorForm({
                   step="0.01"
                   min={calculationMode === "employee_pay" ? "0.01" : "0"}
                   required={calculationMode === "employee_pay"}
+                  defaultValue={160}
                   {...register("monthly_paid_hours", { valueAsNumber: true })}
                 />
               </Field>
@@ -757,6 +760,7 @@ export function CalculatorForm({
                   required
                   step="0.01"
                   min="0.01"
+                  defaultValue={110}
                   {...register("bill_rate", { valueAsNumber: true })}
                 />
               </Field>
@@ -766,6 +770,7 @@ export function CalculatorForm({
                 type="number"
                 step="0.01"
                 min="0"
+                defaultValue={160}
                 {...register("monthly_billable_hours", { valueAsNumber: true })}
               />
             </Field>
@@ -781,6 +786,7 @@ export function CalculatorForm({
             }
           >
             <Input type="number" min="0" max="99.99" step="0.01" required
+              defaultValue={0}
               {...register("target_margin_percentage", { valueAsNumber: true })} />
           </Field>
 
@@ -790,6 +796,7 @@ export function CalculatorForm({
                 type="number"
                 step="1"
                 min="0"
+                defaultValue={0}
                 {...register("net_term_days", { valueAsNumber: true })}
               />
             </Field>
@@ -798,13 +805,14 @@ export function CalculatorForm({
                 type="number"
                 step="0.01"
                 min="0"
+                defaultValue={7.6}
                 {...register("annual_interest_rate", { valueAsNumber: true })}
               />
             </Field>
           </div>
 
           <Field label="Visa / Employment Classification">
-            <select className={selectClass} {...register("visa_type")}>
+            <select className={selectClass} defaultValue="H1B" {...register("visa_type")}>
               {VISA_OPTIONS.map((visa) => (
                 <option key={visa} value={visa}>
                   {visa === "Green Card" ? "Green Card (GC / GX)" : visa === "H1B" ? "H1B (H1)" : visa}
@@ -1300,33 +1308,38 @@ export function CalculatorForm({
           </div>
         </CardContent>
       </Card>
-      {actionsContainer
-        ? createPortal(
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                className="h-10 w-[145px] shrink-0 border-primary bg-surface text-primary hover:bg-selected"
-                disabled={loading}
-                onClick={fillRandomly}
-              >
-                Fill Randomly
-              </Button>
-              <Button
-                type="submit"
-                form="margin-form"
-                className="h-10 w-[180px] shrink-0"
-                disabled={loading}
-              >
-                {loading ? "Calculating…" : calculationMode === "employee_pay"
-                  ? "Calculate Offer" : calculationMode === "client_rate"
-                    ? payType === "salaried" ? "Find Salary" : "Find Hourly Pay"
-                    : "Calculate Margin"}
-              </Button>
-            </>,
-            actionsContainer,
-          )
-        : null}
+      {(() => {
+        const actionButtons = (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 min-w-0 flex-1 border-primary bg-surface text-primary hover:bg-selected sm:w-[145px] sm:flex-none"
+              disabled={loading}
+              onClick={fillRandomly}
+            >
+              Fill Randomly
+            </Button>
+            <Button
+              type="submit"
+              form="margin-form"
+              className="h-10 min-w-0 flex-1 sm:w-[180px] sm:flex-none"
+              disabled={loading}
+            >
+              {loading ? "Calculating…" : calculationMode === "employee_pay"
+                ? "Calculate Offer" : calculationMode === "client_rate"
+                  ? payType === "salaried" ? "Find Salary" : "Find Hourly Pay"
+                  : "Calculate Margin"}
+            </Button>
+          </>
+        );
+        if (actionsContainer) return createPortal(actionButtons, actionsContainer);
+        return (
+          <div className="flex flex-wrap justify-stretch gap-3 sm:justify-end">
+            {actionButtons}
+          </div>
+        );
+      })()}
     </form>
   );
 }
