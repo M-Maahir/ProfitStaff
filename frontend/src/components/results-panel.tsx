@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 
-import { CostChart } from "@/components/cost-chart";
 import {
   CostRatesDialog,
   currentCostDraft,
   defaultCostDraft,
 } from "@/components/cost-rates-dialog";
+import { MoneyLedger } from "@/components/money-ledger";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -21,7 +21,6 @@ import type {
   CalculationMode,
   CalculatorFormValues,
   CostRateDraft,
-  ExpenseBreakdown,
   MarginCalculateResponse,
   PayType,
   PayerCostBreakdown,
@@ -47,27 +46,6 @@ interface ResultsPanelProps {
   readPayroll: () => PayrollRateOverride | null;
   onApplyCostRates: (draft: CostRateDraft) => Promise<string | null>;
 }
-
-const EXPENSE_LINES: { key: keyof ExpenseBreakdown; label: string }[] = [
-  { key: "gross_pay", label: "Gross Pay" },
-  { key: "insurance", label: "Other Insurance" },
-  { key: "fica", label: "FICA" },
-  { key: "futa", label: "FUTA" },
-  { key: "suta", label: "SUTA" },
-  { key: "workers_comp", label: "Workers Comp" },
-  { key: "pto", label: "PTO" },
-  { key: "retirement", label: "Fixed retirement cost" },
-  { key: "employer_match", label: "401(k) Match" },
-  { key: "admin", label: "Administration" },
-  { key: "visa", label: "Visa (Hourly)" },
-  { key: "recruiter", label: "Recruiter" },
-  { key: "sales", label: "Sales" },
-  { key: "vms", label: "VMS" },
-  { key: "health", label: "Health (Employer)" },
-  { key: "immigration", label: "Immigration (Employer)" },
-  { key: "other", label: "Other (Employer)" },
-  { key: "financing", label: "Financing Cost" },
-];
 
 const PAYER_ROWS: {
   key: keyof Pick<SupplementalExpenseBreakdown, "health" | "immigration" | "retirement" | "additional">;
@@ -132,14 +110,75 @@ function MetricGrid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-2 gap-x-4 gap-y-3">{children}</div>;
 }
 
+function ProfitabilityBlock({
+  result,
+  money,
+  marginDraft,
+  error,
+  onMarginDraftChange,
+  canApply,
+  applying,
+  onApply,
+  marginNotice,
+}: {
+  result: MarginCalculateResponse;
+  money: (value: number | null | undefined) => string;
+  marginDraft: string | null;
+  error: string | null;
+  onMarginDraftChange: (value: string) => void;
+  canApply: boolean;
+  applying: boolean;
+  onApply: () => void;
+  marginNotice: { target: number; achieved: number | null } | null;
+}) {
+  return (
+    <MetricGrid>
+      <Metric label="Revenue" value={money(result.monthly.revenue)} />
+      <Metric label="Total Cost" value={money(result.monthly.total_cost)} emphasis />
+      <Metric
+        label="Monthly Profit"
+        value={money(result.monthly.profit)}
+        tone={profitTone(result.monthly.profit)}
+        emphasis
+      />
+      <MarginInput
+        margin={result.monthly.margin_percentage}
+        draft={marginDraft}
+        error={error}
+        onDraftChange={onMarginDraftChange}
+        canApply={canApply}
+        applying={applying}
+        onApply={onApply}
+        notice={marginNotice}
+      />
+    </MetricGrid>
+  );
+}
+
 function BudgetOfferCard({
   quote,
   payType,
   money,
+  result,
+  marginDraft,
+  error,
+  onMarginDraftChange,
+  canApply,
+  applying,
+  onApply,
+  marginNotice,
 }: {
   quote: MarginCalculateResponse;
   payType: PayType;
   money: (value: number | null | undefined) => string;
+  result: MarginCalculateResponse;
+  marginDraft: string | null;
+  error: string | null;
+  onMarginDraftChange: (value: string) => void;
+  canApply: boolean;
+  applying: boolean;
+  onApply: () => void;
+  marginNotice: { target: number; achieved: number | null } | null;
 }) {
   const offer = quote.budget_offer;
   const hourly = payType === "hourly";
@@ -196,6 +235,17 @@ function BudgetOfferCard({
             and meet the target margin.
           </p>
         </div>
+        <ProfitabilityBlock
+          result={result}
+          money={money}
+          marginDraft={marginDraft}
+          error={error}
+          onMarginDraftChange={onMarginDraftChange}
+          canApply={canApply}
+          applying={applying}
+          onApply={onApply}
+          marginNotice={marginNotice}
+        />
       </CardContent>
     </Card>
   );
@@ -206,11 +256,27 @@ function OfferCard({
   mode,
   payType,
   money,
+  statusLabel,
+  marginDraft,
+  error,
+  onMarginDraftChange,
+  canApply,
+  applying,
+  onApply,
+  marginNotice,
 }: {
   result: MarginCalculateResponse;
   mode: CalculationMode;
   payType: PayType;
   money: (value: number | null | undefined) => string;
+  statusLabel: string;
+  marginDraft: string | null;
+  error: string | null;
+  onMarginDraftChange: (value: string) => void;
+  canApply: boolean;
+  applying: boolean;
+  onApply: () => void;
+  marginNotice: { target: number; achieved: number | null } | null;
 }) {
   const hourlyPay = result.hourly.standard_pay_cost;
   const annualPay = result.annual.gross_pay;
@@ -237,9 +303,19 @@ function OfferCard({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{headline}</CardTitle>
-        <CardDescription>After expenses and margin.</CardDescription>
+      <CardHeader className="flex-row items-start justify-between gap-4">
+        <div>
+          <CardTitle>{headline}</CardTitle>
+          <CardDescription>
+            {result.employee_id ? `${result.employee_id} · ` : ""}
+            After expenses and margin.
+          </CardDescription>
+        </div>
+        <span
+          className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${statusStyles(result.status)}`}
+        >
+          {statusLabel}
+        </span>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="rounded-md bg-primary px-4 py-4 text-white">
@@ -270,14 +346,18 @@ function OfferCard({
             label={payType === "hourly" ? "Annual Salary" : "Hourly Equivalent"}
             value={money(payType === "hourly" ? annualPay : hourlyPay)}
           />
-          <Metric label="Profit Margin" value={formatPercent(result.monthly.margin_percentage)} />
-          <Metric
-            label="Monthly Profit or Loss"
-            value={money(profit)}
-            tone={profitTone(profit)}
-            emphasis
-          />
         </MetricGrid>
+        <ProfitabilityBlock
+          result={result}
+          money={money}
+          marginDraft={marginDraft}
+          error={error}
+          onMarginDraftChange={onMarginDraftChange}
+          canApply={canApply}
+          applying={applying}
+          onApply={onApply}
+          marginNotice={marginNotice}
+        />
       </CardContent>
     </Card>
   );
@@ -409,134 +489,88 @@ export function ResultsPanel({
       : result.status === "profitable"
         ? "Profitable"
         : "Loss";
-  const breakdown = result.monthly.expense_breakdown;
   const supplemental = result.monthly.supplemental_expense_breakdown;
-  const visibleLines = EXPENSE_LINES.filter(
-    (line) => line.key === "gross_pay" || breakdown[line.key] !== 0,
-  );
   const hasSupplemental = PAYER_ROWS.some((row) =>
     payerHasAmount(supplemental[row.key]),
   );
+
+  function openRateEditor() {
+    const values = readForm();
+    const table = values ? visaRates?.[values.visa_type] : undefined;
+    if (!values || !table) {
+      setRateEditor({
+        initial: defaultCostDraft({
+          fica_rate: Number.NaN,
+          futa_per_hour: Number.NaN,
+          suta_per_hour: Number.NaN,
+        }),
+        defaults: null,
+      });
+      return;
+    }
+    setRateEditor({
+      initial: currentCostDraft(values, readPayroll() ?? table),
+      defaults: defaultCostDraft(table),
+    });
+  }
 
   return (
     <div className="space-y-4">
       {employeePay ? (
         <>
-          <BudgetOfferCard quote={quote} payType={payType} money={money} />
+          <BudgetOfferCard
+            quote={quote}
+            payType={payType}
+            money={money}
+            result={result}
+            marginDraft={marginDraft}
+            error={error}
+            onMarginDraftChange={onMarginDraftChange}
+            canApply={canApply}
+            applying={applying}
+            onApply={onApply}
+            marginNotice={marginNotice}
+          />
           <h2 className="text-base font-semibold">
             {quote.budget_offer ? "Offer breakdown" : "Full request breakdown"}
           </h2>
         </>
       ) : (
-        <OfferCard result={result} mode={calculationMode} payType={payType} money={money} />
+        <OfferCard
+          result={result}
+          mode={calculationMode}
+          payType={payType}
+          money={money}
+          statusLabel={statusLabel}
+          marginDraft={marginDraft}
+          error={error}
+          onMarginDraftChange={onMarginDraftChange}
+          canApply={canApply}
+          applying={applying}
+          onApply={onApply}
+          marginNotice={marginNotice}
+        />
       )}
-      <Card>
-        <CardHeader>
-          <CardTitle>Per billable hour</CardTitle>
-          <CardDescription>
-            Effective cost, total cost, and break-even billing rate
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <MetricGrid>
-            <Metric label="Standard Pay Cost" value={money(result.hourly.standard_pay_cost)} />
-            <Metric label="Effective Pay Cost" value={money(result.hourly.effective_pay_cost)} />
-            <Metric label="Total Cost / hr" value={money(result.hourly.total_cost)} emphasis />
-            <Metric
-              label="Profit / hr"
-              value={money(result.hourly.profit)}
-              tone={profitTone(result.hourly.profit)}
-            />
-            <Metric
-              label="Break-Even Bill Rate"
-              value={money(result.break_even.hourly_billing_rate)}
-              emphasis
-            />
-            <Metric label="Costs Beyond Pay / month" value={money(result.monthly.additional_expenses)} />
-          </MetricGrid>
-        </CardContent>
-      </Card>
 
       <Card>
-        <CardHeader className="flex-row items-start justify-between gap-4">
-          <div>
-            <CardTitle>Profitability</CardTitle>
-            <CardDescription>
-              {result.employee_id ? `${result.employee_id} · ` : ""}
-              {currency} · Monthly
-            </CardDescription>
-          </div>
-          <span
-            className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${statusStyles(result.status)}`}
-          >
-            {statusLabel}
-          </span>
-        </CardHeader>
-        <CardContent>
-          <MetricGrid>
-            <Metric label="Revenue" value={money(result.monthly.revenue)} />
-            <Metric label="Total Cost" value={money(result.monthly.total_cost)} emphasis />
-            <Metric
-              label="Monthly Profit"
-              value={money(result.monthly.profit)}
-              tone={profitTone(result.monthly.profit)}
-              emphasis
-            />
-            <MarginInput
-              margin={result.monthly.margin_percentage}
-              draft={marginDraft}
-              error={error}
-              onDraftChange={onMarginDraftChange}
-              canApply={canApply}
-              applying={applying}
-              onApply={onApply}
-              notice={marginNotice}
-            />
-          </MetricGrid>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Financing</CardTitle>
-          <CardDescription>Net term applied once to the employer monthly cost</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <MetricGrid>
-            <Metric label="Net Term (Days)" value={String(result.financing.net_term_days)} />
-            <Metric
-              label="Annual Interest Rate"
-              value={formatPercent(result.financing.annual_interest_rate)}
-            />
-            <Metric
-              label="Monthly Financing Cost"
-              value={money(result.financing.monthly_cost)}
-            />
-            <Metric
-              label="Estimated Annual Financing Cost"
-              value={money(result.financing.annual_cost)}
-            />
-          </MetricGrid>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Annual results</CardTitle>
-          <CardDescription>Monthly figures projected across twelve months</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <MetricGrid>
-            <Metric label="Revenue" value={money(result.annual.revenue)} />
-            <Metric label="Total Cost" value={money(result.annual.total_cost)} />
-            <Metric label="Gross Pay" value={money(result.annual.gross_pay)} />
-            <Metric
-              label="Annual Profit"
-              value={money(result.annual.profit)}
-              tone={profitTone(result.annual.profit)}
-              emphasis
-            />
-          </MetricGrid>
+        <CardContent className="p-4">
+          <MoneyLedger
+            result={result}
+            payType={payType}
+            currency={currency}
+            configureButton={(
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={openRateEditor}
+              >
+                <SettingsIcon />
+                Configure
+              </Button>
+            )}
+          />
         </CardContent>
       </Card>
 
@@ -596,57 +630,6 @@ export function ResultsPanel({
               No health, immigration, 401(k), or other expenses in this calculation.
             </p>
           )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex-row items-start justify-between gap-3">
-          <div>
-            <CardTitle>Cost composition</CardTitle>
-            <CardDescription>Salary, expenses, and profit for the month</CardDescription>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            onClick={() => {
-              const values = readForm();
-              const table = values ? visaRates?.[values.visa_type] : undefined;
-              if (!values || !table) {
-                setRateEditor({
-                  initial: defaultCostDraft({
-                    fica_rate: Number.NaN,
-                    futa_per_hour: Number.NaN,
-                    suta_per_hour: Number.NaN,
-                  }),
-                  defaults: null,
-                });
-                return;
-              }
-              setRateEditor({
-                initial: currentCostDraft(values, readPayroll() ?? table),
-                defaults: defaultCostDraft(table),
-              });
-            }}
-          >
-            <SettingsIcon />
-            Configure
-          </Button>
-        </CardHeader>
-        <CardContent>
-          <CostChart result={result} currency={currency} />
-          <div className="mt-3">
-            <MetricGrid>
-              {visibleLines.map((line) => (
-                <Metric
-                  key={line.key}
-                  label={line.label}
-                  value={money(breakdown[line.key])}
-                />
-              ))}
-            </MetricGrid>
-          </div>
         </CardContent>
       </Card>
       {rateEditor ? (

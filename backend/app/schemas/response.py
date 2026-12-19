@@ -16,6 +16,18 @@ class HourlyMetrics(BaseModel):
     profit: float | None
 
 
+class CostLine(BaseModel):
+    """One money amount in the placement ledger."""
+
+    key: str
+    label: str
+    group: str
+    payer: Literal["employer", "employee", "client"] = "employer"
+    monthly: float
+    annual: float = 0.0
+    hourly: float | None = None
+
+
 class ExpenseBreakdown(BaseModel):
     """Monthly expense components for auditability and charts."""
 
@@ -98,12 +110,15 @@ class MarginMetrics(BaseModel):
     employee_id: str | None = None
     currency: str
     bill_rate: float
+    monthly_billable_hours: float = 0.0
+    monthly_paid_hours: float | None = None
     hourly: HourlyMetrics
     monthly: MonthlyMetrics
     annual: AnnualMetrics
     financing: FinancingMetrics
     break_even: BreakEvenMetrics
     status: Literal["profitable", "break_even", "loss"]
+    cost_lines: list[CostLine] = Field(default_factory=list)
 
 
 class MarginCalculateResponse(MarginMetrics):

@@ -61,6 +61,32 @@ def calculate(client, payload):
     return response.json()
 
 
+def test_cost_lines_itemize_placement_money(client, estimate):
+    estimate["billing"]["bill_rate"] = 120
+    estimate["compensation"] = {"pay_type": "salaried", "annual_salary": 120000}
+    quote = calculate(client, estimate)
+    lines = {(line["key"], line["payer"]): line for line in quote["cost_lines"]}
+    assert lines[("h1b_filing_employer", "employer")]["label"] == "H-1B Filing"
+    assert lines[("h1b_filing_employer", "employer")]["monthly"] == 100
+    assert lines[("h4_per_child_employer", "employer")]["label"] == "H-4 Fee per Child (2)"
+    assert lines[("green_card_attorney_employer", "employer")]["monthly"] == 50
+    assert lines[("health_employer", "employer")]["monthly"] == 600
+    assert lines[("vision_employer", "employer")]["monthly"] == 20
+    assert ("dental_employer", "employer") not in lines
+    assert lines[("dental_employee", "employee")]["monthly"] == 45
+    assert lines[("employer_match", "employer")]["monthly"] == 300
+    assert lines[("employee_401k", "employee")]["monthly"] == 800
+    assert lines[("other_0_employer", "employer")]["label"] == "Laptop"
+    assert lines[("financing", "employer")]["monthly"] == quote["financing"]["monthly_cost"]
+    employer_monthly = sum(
+        line["monthly"] for line in quote["cost_lines"] if line["payer"] == "employer"
+    )
+    assert employer_monthly == pytest.approx(quote["monthly"]["additional_expenses"], abs=0.05)
+    assert quote["monthly_billable_hours"] == 160
+    assert lines[("h1b_filing_employer", "employer")]["hourly"] == pytest.approx(100 / 160, abs=0.01)
+    assert lines[("h1b_filing_employer", "employer")]["annual"] == 1200
+
+
 def test_salary_to_rate_and_back_with_all_costs(client, estimate):
     quote = calculate(client, {
         **estimate, "compensation": {"pay_type": "salaried", "annual_salary": 120000},

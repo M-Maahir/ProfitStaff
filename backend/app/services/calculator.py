@@ -1,10 +1,11 @@
 """Orchestrates staffing margin calculation."""
 
 from app.domain.visa_rates import VisaPayrollRates, get_visa_rates
-from app.schemas.request import MarginCalculateRequest
+from app.schemas.request import HourlyCompensation, MarginCalculateRequest
 from app.schemas.response import (
     AnnualMetrics,
     BreakEvenMetrics,
+    CostLine,
     FinancingMetrics,
     HourlyMetrics,
     MarginCalculateResponse,
@@ -142,11 +143,40 @@ def _calculate_scenario(
     annual_total_cost = total_monthly_cost * 12.0
     annual_financing_cost = monthly_financing_cost * 12.0
     annual_gross = compensation.monthly_gross_pay * 12.0
+    paid_hours = (
+        request.compensation.monthly_paid_hours
+        if isinstance(request.compensation, HourlyCompensation)
+        else None
+    )
+    cost_lines = [
+        CostLine(
+            key=line.key,
+            label=line.label,
+            group=line.group,
+            payer=line.payer,
+            monthly=_round_money(line.monthly) or 0.0,
+            annual=_round_money(line.monthly * 12.0) or 0.0,
+            hourly=_round_money(line.monthly / hours) if hours > 0 else None,
+        )
+        for line in expenses.cost_lines
+        if _round_money(line.monthly)
+    ]
+    if monthly_financing_cost:
+        cost_lines.append(CostLine(
+            key="financing",
+            label="Financing Cost",
+            group="financing",
+            monthly=_round_money(monthly_financing_cost) or 0.0,
+            annual=_round_money(annual_financing_cost) or 0.0,
+            hourly=_round_money(monthly_financing_cost / hours) if hours > 0 else None,
+        ))
 
     return MarginCalculateResponse(
         employee_id=request.employee_id,
         currency=request.currency,
         bill_rate=billing.bill_rate,
+        monthly_billable_hours=hours,
+        monthly_paid_hours=paid_hours,
         hourly=HourlyMetrics(
             standard_pay_cost=_round_money(compensation.standard_pay_cost_per_hour),
             effective_pay_cost=_round_money(compensation.effective_pay_cost_per_hour),
@@ -182,4 +212,5 @@ def _calculate_scenario(
             hourly_billing_rate=_round_money(profitability.break_even_hourly_rate),
         ),
         status=profitability.status,
+        cost_lines=cost_lines,
     )

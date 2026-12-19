@@ -287,6 +287,16 @@ export interface MarginCalculateRequest {
   payroll_rates?: PayrollRateOverride;
 }
 
+export interface CostLine {
+  key: string;
+  label: string;
+  group: string;
+  payer: PaidBy;
+  monthly: number;
+  annual: number;
+  hourly: number | null;
+}
+
 export interface ExpenseBreakdown {
   gross_pay: number;
   insurance: number;
@@ -330,6 +340,8 @@ export interface MarginMetrics {
   employee_id: string | null;
   currency: string;
   bill_rate: number;
+  monthly_billable_hours: number;
+  monthly_paid_hours: number | null;
   hourly: {
     standard_pay_cost: number | null;
     effective_pay_cost: number | null;
@@ -362,6 +374,7 @@ export interface MarginMetrics {
     hourly_billing_rate: number | null;
   };
   status: "profitable" | "break_even" | "loss";
+  cost_lines: CostLine[];
 }
 
 export interface TimedExpenseForm {

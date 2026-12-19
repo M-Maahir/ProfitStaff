@@ -1,0 +1,13 @@
+Hourly pay rate: $42.93/hr
+Annual gross pay: $82,425.60
+Client bill rate: $65.00/hr
+– Health: $4.38/hr · $8,400.00/yr
+– FICA: $3.28/hr · $6,305.56/yr
+– FUTA: $0.01/hr · $11.52/yr
+– SUTA: $0.03/hr · $51.84/yr
+– Workers compensation: $0.35/hr · $672.00/yr
+– Administration: $0.50/hr · $960.00/yr
+Before profit margin: $56.46/hr · $108,399.12/yr
+Profit margin: $13.53/hr · $25,973.48/yr
+After profit margin: $42.93/hr · $82,425.60/yr
+Hourly pay rate: $42.93/hr · $82,425.60/yr

@@ -7,12 +7,18 @@ from app.schemas.request import (
     AdditionalExpenseInput,
     CommissionInput,
     ExpensesInput,
+    HealthBenefitInput,
     HealthInput,
     ImmigrationExpenseInput,
     ImmigrationInput,
     RetirementInput,
 )
-from app.schemas.response import ExpenseBreakdown, PayerCostBreakdown, SupplementalExpenseBreakdown
+from app.schemas.response import (
+    CostLine,
+    ExpenseBreakdown,
+    PayerCostBreakdown,
+    SupplementalExpenseBreakdown,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +32,7 @@ class ExpenseResult:
     commission_rate_total: float
     total_cost_per_hour: float | None
     supplemental_breakdown: SupplementalExpenseBreakdown
+    cost_lines: list[CostLine]
 
 
 def _monthly_amount(amount: float, frequency: str, amortize_over_months: int | None) -> float:
@@ -51,6 +58,28 @@ def _allocated_items(monthly: float, item: ImmigrationExpenseInput) -> list[tupl
         ]
     return [(monthly, item.paid_by)]
 
+
+_IMMIGRATION_LABELS: dict[str, str] = {
+    "h1b_filing": "H-1B Filing",
+    "h1b_attorney": "H-1B Attorney Fees",
+    "h1b_premium": "H-1B Premium Processing",
+    "h4": "H-4 Filing",
+    "h4_attorney": "H-4 Attorney Fees",
+    "ead": "EAD",
+    "ead_attorney": "H-4 EAD Attorney Fees",
+    "opt": "OPT",
+    "stem_opt": "STEM OPT",
+    "tn": "TN",
+    "perm": "PERM Expenses",
+    "i140": "I-140 Filing",
+    "h1_transfer_filing": "H-1B Transfer Filing Fees",
+    "h1_transfer_attorney": "Attorney / Legal Fees",
+    "h1_transfer_premium": "Premium Processing Fee",
+    "h1_transfer_h4": "H-4 Dependent Filing Expenses",
+    "h1_transfer_h4_attorney": "H-4 Attorney Fees",
+    "h1_transfer_ead": "H-4 EAD Expenses",
+    "h1_transfer_ead_attorney": "H-4 EAD Attorney Fees",
+}
 
 # Fields kept for a visa. Other classifications have no immigration expenses.
 _IMMIGRATION_FIELDS_BY_VISA: dict[str, frozenset[str]] = {
@@ -97,11 +126,11 @@ _SINGLE_IMMIGRATION_FIELDS = (
 )
 
 
-def applicable_immigration_entries(
+def applicable_immigration_named_entries(
     visa_type: str,
     immigration: ImmigrationInput,
-) -> list[ImmigrationExpenseInput]:
-    """Return only immigration expenses that apply to the selected visa."""
+) -> list[tuple[str, str, ImmigrationExpenseInput]]:
+    """Return labeled immigration expenses that apply to the selected visa."""
     allowed = _IMMIGRATION_FIELDS_BY_VISA.get(visa_type, frozenset())
     if immigration.premium_enabled is False:
         allowed = allowed.difference({"h1b_premium", "h1_transfer_premium"})
@@ -113,26 +142,158 @@ def applicable_immigration_entries(
         allowed = allowed.union({"perm", "i140"})
     else:
         allowed = allowed.difference({"perm", "i140"})
-    entries = [
-        entry
+    entries: list[tuple[str, str, ImmigrationExpenseInput]] = [
+        (name, _IMMIGRATION_LABELS[name], entry)
         for name in _SINGLE_IMMIGRATION_FIELDS
         if name in allowed and (entry := getattr(immigration, name)) is not None
     ]
     if "additional_h4s" in allowed:
-        entries.extend(immigration.additional_h4s)
+        entries.extend(
+            (
+                f"additional_h4_{index}",
+                item.label or f"Additional H-4 {index + 1}",
+                item,
+            )
+            for index, item in enumerate(immigration.additional_h4s)
+        )
     if "h1_transfer_additional_h4s" in allowed:
-        entries.extend(immigration.h1_transfer_additional_h4s)
+        entries.extend(
+            (
+                f"h1_transfer_additional_h4_{index}",
+                item.label or f"Additional H-4 {index + 1}",
+                item,
+            )
+            for index, item in enumerate(immigration.h1_transfer_additional_h4s)
+        )
     if visa_type in {"H1B", "H1 Transfer"} and immigration.h4_children and immigration.h4_per_child:
         fee = immigration.h4_per_child
-        entries.append(fee.model_copy(update={"amount": fee.amount * immigration.h4_children}))
+        entries.append((
+            "h4_per_child",
+            f"H-4 Fee per Child ({immigration.h4_children})",
+            fee.model_copy(update={"amount": fee.amount * immigration.h4_children}),
+        ))
     if "perm" in allowed and immigration.attorney_state:
         schedule = immigration.attorney_fees_by_state.get(immigration.attorney_state)
         if schedule:
-            entries.append(ImmigrationExpenseInput(
-                amount=schedule.perm + schedule.i140,
-                amortize_over_months=schedule.amortize_over_months,
+            entries.append((
+                "green_card_attorney",
+                "Green Card Attorney Fees",
+                ImmigrationExpenseInput(
+                    amount=schedule.perm + schedule.i140,
+                    amortize_over_months=schedule.amortize_over_months,
+                ),
             ))
     return entries
+
+
+def applicable_immigration_entries(
+    visa_type: str,
+    immigration: ImmigrationInput,
+) -> list[ImmigrationExpenseInput]:
+    """Return only immigration expenses that apply to the selected visa."""
+    return [entry for _, _, entry in applicable_immigration_named_entries(visa_type, immigration)]
+
+
+def _cost_line(
+    key: str,
+    label: str,
+    group: str,
+    monthly: float,
+    payer: str = "employer",
+) -> CostLine | None:
+    if monthly == 0:
+        return None
+    return CostLine(key=key, label=label, group=group, payer=payer, monthly=monthly)
+
+
+def _health_total(benefit: HealthBenefitInput | None, dependent_count: int) -> float:
+    if benefit is None:
+        return 0.0
+    return benefit.monthly_amount + dependent_count * benefit.per_dependent_monthly
+
+
+def _health_shares(
+    benefit: HealthBenefitInput | None, dependent_count: int
+) -> list[tuple[str, float]]:
+    total = _health_total(benefit, dependent_count)
+    if total == 0 or benefit is None:
+        return []
+    if benefit.paid_by == "shared":
+        employer = total * benefit.employer_percentage / 100.0
+        shares = [("employer", employer), ("employee", total - employer)]
+        return [(payer, amount) for payer, amount in shares if amount]
+    return [(benefit.paid_by, total)]
+
+
+def build_cost_lines(
+    *,
+    breakdown: ExpenseBreakdown,
+    visa_type: str,
+    health: HealthInput,
+    immigration: ImmigrationInput,
+    additional_expenses: list[AdditionalExpenseInput],
+    retirement_employee: float,
+) -> list[CostLine]:
+    """Itemized placement costs, including amounts paid by employee or client."""
+    lines: list[CostLine] = []
+    for key, label, group, amount in (
+        ("fica", "FICA", "payroll", breakdown.fica),
+        ("futa", "FUTA", "payroll", breakdown.futa),
+        ("suta", "SUTA", "payroll", breakdown.suta),
+        ("workers_comp", "Workers Comp", "employment", breakdown.workers_comp),
+        ("pto", "PTO", "employment", breakdown.pto),
+        ("admin", "Administration", "employment", breakdown.admin),
+        ("visa", "Visa (Hourly)", "employment", breakdown.visa),
+        ("insurance", "Other Insurance", "benefits", breakdown.insurance),
+        ("retirement", "Fixed retirement cost", "retirement", breakdown.retirement),
+        ("employer_match", "401(k) Match", "retirement", breakdown.employer_match),
+        ("recruiter", "Recruiter", "commission", breakdown.recruiter),
+        ("sales", "Sales", "commission", breakdown.sales),
+        ("vms", "VMS", "commission", breakdown.vms),
+    ):
+        line = _cost_line(key, label, group, amount)
+        if line:
+            lines.append(line)
+
+    employee_deferral = _cost_line(
+        "employee_401k",
+        "Employee 401(k)",
+        "retirement",
+        retirement_employee,
+        payer="employee",
+    )
+    if employee_deferral:
+        lines.append(employee_deferral)
+
+    for key, label, benefit in (
+        ("health", "Health", health.general),
+        ("dental", "Dental", health.dental),
+        ("vision", "Vision", health.eye),
+    ):
+        for payer, amount in _health_shares(benefit, health.dependent_count):
+            line = _cost_line(f"{key}_{payer}", label, "benefits", amount, payer=payer)
+            if line:
+                lines.append(line)
+
+    for key, label, item in applicable_immigration_named_entries(visa_type, immigration):
+        monthly = _monthly_amount(item.amount, item.frequency, item.amortize_over_months)
+        for amount, payer in _allocated_items(monthly, item):
+            line = _cost_line(f"{key}_{payer}", label, "immigration", amount, payer=payer)
+            if line:
+                lines.append(line)
+
+    for index, item in enumerate(additional_expenses):
+        monthly = _monthly_amount(item.amount, item.frequency, item.amortize_over_months)
+        line = _cost_line(
+            f"other_{index}_{item.paid_by}",
+            item.name or item.category or "Other expense",
+            "other",
+            monthly,
+            payer=item.paid_by,
+        )
+        if line:
+            lines.append(line)
+    return lines
 
 
 def calculate_supplemental_expenses(
@@ -309,4 +470,12 @@ def calculate_expenses(
         commission_rate_total=commission_rate_total,
         total_cost_per_hour=total_cost_per_hour,
         supplemental_breakdown=supplemental,
+        cost_lines=build_cost_lines(
+            breakdown=breakdown,
+            visa_type=visa_type,
+            health=health,
+            immigration=immigration,
+            additional_expenses=additional_expenses,
+            retirement_employee=supplemental.retirement.employee,
+        ),
     )
