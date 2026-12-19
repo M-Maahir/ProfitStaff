@@ -22,6 +22,9 @@ import {
   PAID_BY_OPTIONS,
   SUPPORTED_CURRENCIES,
   VISA_OPTIONS,
+  SPONSORSHIP_STATUSES,
+  US_STATES,
+  type ImmigrationFieldKey,
   createDefaultFormValues,
   payerAllocationMessage,
   randomFormValues,
@@ -38,7 +41,7 @@ interface CalculatorFormProps {
     options?: { ignoreTargetMargin?: boolean; fromApply?: boolean },
   ) => void;
   loading: boolean;
-  solvedBillRate: { rate: number; nonce: number } | null;
+  solvedValues: { rate?: number; salary?: number; hourly?: number; target?: number; nonce: number } | null;
   onRegisterApply?: (apply: () => void) => void;
   onRegisterRates?: (editor: {
     read: () => CalculatorFormValues;
@@ -78,6 +81,22 @@ function Field({
       {children}
       {hint ? <p className="text-xs text-muted">{hint}</p> : null}
     </div>
+  );
+}
+
+function YesNo({ label, value, onChange }: {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <Field label={label}>
+      <select className={selectClass} aria-label={label} value={value ? "yes" : "no"}
+        onChange={(event) => onChange(event.target.value === "yes")}>
+        <option value="no">No</option>
+        <option value="yes">Yes</option>
+      </select>
+    </Field>
   );
 }
 
@@ -399,7 +418,7 @@ function FrequencyField({
 export function CalculatorForm({
   onSubmit,
   loading,
-  solvedBillRate,
+  solvedValues,
   onRegisterApply,
   onRegisterRates,
   onVisaType,
@@ -448,7 +467,51 @@ export function CalculatorForm({
   useEffect(() => {
     onVisaType?.(visaType);
   }, [onVisaType, visaType]);
-  const premiumEnabled = watch("h1_transfer_premium_enabled");
+  const premiumKey = visaType === "H1B" ? "h1b_premium_enabled" : "h1_transfer_premium_enabled";
+  const premiumEnabled = watch(premiumKey);
+  const children = watch("h4_children");
+  const sponsorship = watch("green_card_enabled");
+  const attorneyState = watch("attorney_state");
+  const health = watch("health");
+  const dependents = watch("dependent_count");
+  const retirement = watch("retirement");
+  const [scheduleMessage, setScheduleMessage] = useState("");
+
+  function selectState(state: string) {
+    setScheduleMessage("");
+    setValue("attorney_state", state);
+    if (!state || getValues("attorney_fees_by_state")[state]) return;
+    const path = `attorney_fees_by_state.${state}` as const;
+    setValue(path, { perm: 0, i140: 0, amortize_over_months: 36 });
+    try {
+      const stored = localStorage.getItem(`salaryEval.attorney.${state}`);
+      if (!stored) return;
+      const fees = JSON.parse(stored);
+      if (![fees.perm, fees.i140].every((n) => Number.isFinite(n) && n >= 0) ||
+          !Number.isInteger(fees.amortize_over_months) || fees.amortize_over_months < 1) {
+        throw new Error();
+      }
+      setValue(path, fees);
+      setScheduleMessage(`Loaded saved fees for ${state}.`);
+    } catch {
+      setScheduleMessage("Saved fees unavailable. Enter this state’s fees below.");
+    }
+  }
+
+  function saveSchedule() {
+    const fees = getValues("attorney_fees_by_state")[attorneyState];
+    if (![fees.perm, fees.i140].every((n) => Number.isFinite(n) && n >= 0) ||
+        !Number.isInteger(fees.amortize_over_months) || fees.amortize_over_months < 1) {
+      setScheduleMessage("Enter nonnegative fees and a positive whole number of months.");
+      return;
+    }
+    try {
+      localStorage.setItem(`salaryEval.attorney.${attorneyState}`, JSON.stringify(fees));
+      setScheduleMessage(`Saved fees for ${attorneyState} in this browser.`);
+    } catch {
+      setScheduleMessage("Browser storage unavailable. Fees still apply to this estimate.");
+    }
+  }
   const immigration = watch("immigration");
   const extraExpenses = watch("additional_expenses");
   const applicableImmigration = IMMIGRATION_FIELDS_BY_VISA[visaType];
@@ -457,10 +520,13 @@ export function CalculatorForm({
     dependentH4Key === "h1_transfer_additional_h4s" ? transferAdditionalH4s : additionalH4s;
 
   useEffect(() => {
-    if (solvedBillRate) {
-      setValue("bill_rate", solvedBillRate.rate);
-    }
-  }, [solvedBillRate, setValue]);
+    if (!solvedValues) return;
+    const { rate, salary, hourly, target } = solvedValues;
+    if (rate != null) setValue("bill_rate", rate);
+    if (salary != null) setValue("annual_salary", salary);
+    if (hourly != null) setValue("hourly_pay_rate", hourly);
+    if (target != null) setValue("target_margin_percentage", target);
+  }, [solvedValues, setValue]);
 
   const onSubmitRef = useRef(onSubmit);
   onSubmitRef.current = onSubmit;
@@ -495,6 +561,18 @@ export function CalculatorForm({
     },
   });
 
+  const feeBlock = (key: ImmigrationFieldKey) => (
+    <ImmigrationBlock
+      key={key}
+      label={IMMIGRATION_FIELD_LABELS[key]}
+      frequency={immigration[key].frequency}
+      amountRegistration={register(`immigration.${key}.amount`, { valueAsNumber: true })}
+      frequencyRegistration={register(`immigration.${key}.frequency`)}
+      amortizeRegistration={register(`immigration.${key}.amortize_over_months`, { valueAsNumber: true })}
+      allocation={allocationFor(key)}
+    />
+  );
+
   return (
     <form
       id="margin-form"
@@ -505,7 +583,7 @@ export function CalculatorForm({
         <CardHeader>
           <CardTitle>Compensation & billing</CardTitle>
           <CardDescription>
-            Choose pay type, then enter rate and client billing details
+            Choose the amount you know and how the employee is paid.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -541,9 +619,9 @@ export function CalculatorForm({
             </div>
             <p className="text-xs leading-5 text-muted">
               {calculationMode === "employee_pay"
-                ? "Enter employee pay. The required client billing rate is the rate that covers that pay."
+                ? "Use the requested pay as your total budget. See what you can offer after costs and profit, then the client rate needed to pay the full request."
                 : calculationMode === "client_rate"
-                  ? "Enter the client billing rate. Employee pay stays out of this calculation."
+                  ? "Find the maximum pay that fits the client rate after expenses and target profit."
                   : "Enter employee pay and the client billing rate. Profit uses both amounts."}
             </p>
           </div>
@@ -566,17 +644,18 @@ export function CalculatorForm({
                     : "bg-surface text-foreground hover:bg-background",
                 )}
               >
-                {type}
+                {type === "hourly" ? "Hourly" : "Salaried"}
               </button>
             ))}
           </div>
 
           {calculationMode !== "client_rate" && payType === "salaried" ? (
-            <Field label="Annual Salary ($)">
+            <Field label={calculationMode === "employee_pay" ? "Requested annual pay / total budget ($)" : "Annual Salary ($)"} hint="Enter the full amount in dollars, e.g. 120000 for $120k.">
               <Input
                 type="number"
+                required
                 step="0.01"
-                min="0"
+                min="0.01"
                 {...register("annual_salary", { valueAsNumber: true })}
               />
             </Field>
@@ -591,11 +670,15 @@ export function CalculatorForm({
               }
             >
               {calculationMode !== "client_rate" ? (
-                <Field label="Hourly Pay Rate ($/hr)">
+                <Field
+                  label={calculationMode === "employee_pay" ? "Requested pay / budget per paid hour ($)" : "Hourly Pay Rate ($/hr)"}
+                  hint={calculationMode === "employee_pay" ? "Monthly budget equals this amount times paid hours." : undefined}
+                >
                   <Input
                     type="number"
+                    required
                     step="0.01"
-                    min="0"
+                    min="0.01"
                     {...register("hourly_pay_rate", { valueAsNumber: true })}
                   />
                 </Field>
@@ -604,14 +687,15 @@ export function CalculatorForm({
                 label="Monthly Paid Hours"
                 hint={
                   calculationMode === "client_rate"
-                    ? "Kept with the hourly pay type for this scenario."
+                    ? "Hourly pay is based on these paid hours."
                     : undefined
                 }
               >
                 <Input
                   type="number"
                   step="0.01"
-                  min="0"
+                  min={calculationMode === "employee_pay" ? "0.01" : "0"}
+                  required={calculationMode === "employee_pay"}
                   {...register("monthly_paid_hours", { valueAsNumber: true })}
                 />
               </Field>
@@ -629,8 +713,9 @@ export function CalculatorForm({
               <Field label="Client Billing Rate ($/hr)">
                 <Input
                   type="number"
+                  required
                   step="0.01"
-                  min="0"
+                  min="0.01"
                   {...register("bill_rate", { valueAsNumber: true })}
                 />
               </Field>
@@ -644,6 +729,13 @@ export function CalculatorForm({
               />
             </Field>
           </div>
+
+          {calculationMode !== "both" && (
+            <Field label="Target profit margin (%)" hint="Percent of client revenue. Enter 0 for break-even.">
+              <Input type="number" min="0" max="99.99" step="0.01" required
+                {...register("target_margin_percentage", { valueAsNumber: true })} />
+            </Field>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Net Term (Days)">
@@ -668,7 +760,7 @@ export function CalculatorForm({
             <select className={selectClass} {...register("visa_type")}>
               {VISA_OPTIONS.map((visa) => (
                 <option key={visa} value={visa}>
-                  {visa}
+                  {visa === "Green Card" ? "Green Card (GC / GX)" : visa === "H1B" ? "H1B (H1)" : visa}
                 </option>
               ))}
             </select>
@@ -696,64 +788,32 @@ export function CalculatorForm({
           <CardTitle>Immigration</CardTitle>
           <CardDescription>
             One-time amounts spread across the amortization months. Use 0 to
-            apply the full amount this month. Only the employer share hits margin.
+            apply the full amount this month. Only the employer share affects margin.
+            Enter your own fees. Rows left at $0 add no cost.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
-          {applicableImmigration.fields.map((key) => {
-            const frequency = immigration?.[key]?.frequency;
-            const premiumField = applicableImmigration.premiumField;
-            return (
-              <div key={key} className="space-y-2">
-                <ImmigrationBlock
-                  label={IMMIGRATION_FIELD_LABELS[key]}
-                  frequency={frequency}
-                  amountRegistration={register(`immigration.${key}.amount`, {
-                    valueAsNumber: true,
-                  })}
-                  frequencyRegistration={register(`immigration.${key}.frequency`)}
-                  amortizeRegistration={register(
-                    `immigration.${key}.amortize_over_months`,
-                    { valueAsNumber: true },
+          {applicableImmigration.fields.map(feeBlock)}
+          {applicableImmigration.premiumField && (
+            <>
+              <Field label="Premium Processing">
+                <select key={premiumKey} className={selectClass} {...register(premiumKey)}>
+                  <option value="no">No</option>
+                  <option value="yes">Yes</option>
+                </select>
+              </Field>
+              {premiumEnabled === "yes" && (
+                <>
+                  {feeBlock(applicableImmigration.premiumField)}
+                  {!immigration[applicableImmigration.premiumField].amount && (
+                    <p className="text-xs text-negative">Premium processing is selected with no fee entered.</p>
                   )}
-                  allocation={allocationFor(key)}
-                />
-                {premiumField && key === "h1_transfer_attorney" ? (
-                  <>
-                    <Field label="Premium Processing">
-                      <select
-                        className={selectClass}
-                        {...register("h1_transfer_premium_enabled")}
-                      >
-                        <option value="no">No</option>
-                        <option value="yes">Yes</option>
-                      </select>
-                    </Field>
-                    {premiumEnabled === "yes" ? (
-                      <ImmigrationBlock
-                        label={IMMIGRATION_FIELD_LABELS[premiumField]}
-                        frequency={immigration?.[premiumField]?.frequency}
-                        amountRegistration={register(
-                          `immigration.${premiumField}.amount`,
-                          { valueAsNumber: true },
-                        )}
-                        frequencyRegistration={register(
-                          `immigration.${premiumField}.frequency`,
-                        )}
-                        amortizeRegistration={register(
-                          `immigration.${premiumField}.amortize_over_months`,
-                          { valueAsNumber: true },
-                        )}
-                        allocation={allocationFor(premiumField)}
-                      />
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
-            );
-          })}
+                </>
+              )}
+            </>
+          )}
 
-          {applicableImmigration.fields.length === 0 ? (
+          {applicableImmigration.fields.length === 0 && !SPONSORSHIP_STATUSES.includes(visaType) ? (
             <p className="text-sm text-muted">
               No immigration expenses apply to this classification.
             </p>
@@ -761,6 +821,13 @@ export function CalculatorForm({
 
           {applicableImmigration.additionalH4s ? (
           <div className="space-y-3">
+            <Field label="Number of children on H-4" hint="Use the per-child fee for these children. Add individual filings below only for additional costs.">
+              <Input type="number" min="0" step="1" {...register("h4_children", { valueAsNumber: true })} />
+            </Field>
+            {children > 0 && feeBlock("h4_per_child")}
+            {children > 0 && !immigration.h4_per_child.amount && (
+              <p className="text-xs text-negative">No per-child fee is included yet.</p>
+            )}
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm font-medium text-foreground">
                 Additional H-4 Dependents
@@ -853,6 +920,48 @@ export function CalculatorForm({
             })}
           </div>
           ) : null}
+          {SPONSORSHIP_STATUSES.includes(visaType) && (
+            <div className="space-y-3 border-t border-line pt-3">
+              <YesNo label="Green card sponsorship" value={sponsorship}
+                onChange={(value) => setValue("green_card_enabled", value)} />
+              {sponsorship && (
+                <>
+                  {feeBlock("perm")}
+                  {feeBlock("i140")}
+                  <Field label="State for attorney fees" hint="Choose a state to include its employer-paid attorney fees.">
+                    <select className={selectClass} aria-label="State for attorney fees"
+                      value={attorneyState} onChange={(event) => selectState(event.target.value)}>
+                      <option value="">No attorney fees</option>
+                      {US_STATES.map((state) => <option key={state}>{state}</option>)}
+                    </select>
+                  </Field>
+                  {attorneyState && (
+                    <div key={attorneyState} className="space-y-3 rounded-md border border-line p-3"
+                      onChange={() => setScheduleMessage("")}>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {(["perm", "i140"] as const).map((stage) => (
+                          <Field key={stage} label={`${stage === "perm" ? "PERM" : "I-140"} attorney fee ($)`}>
+                            <Input type="number" min="0" step="0.01" required
+                              {...register(`attorney_fees_by_state.${attorneyState}.${stage}`, { valueAsNumber: true })} />
+                          </Field>
+                        ))}
+                        <Field label="Spread fees over (months)">
+                          <Input type="number" min="1" step="1" required
+                            {...register(`attorney_fees_by_state.${attorneyState}.amortize_over_months`, { valueAsNumber: true })} />
+                        </Field>
+                      </div>
+                      <Button type="button" variant="outline" size="sm" onClick={saveSchedule}>
+                        Save {attorneyState} fees in this browser
+                      </Button>
+                      <p role="status" className="text-xs text-muted">
+                        {scheduleMessage || "The estimate uses the current amounts. Save to reuse them on this device."}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -865,7 +974,7 @@ export function CalculatorForm({
         </CardHeader>
         <CardContent>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Monthly Insurance ($)">
+            <Field label="Other insurance ($/mo)" hint="Enter medical, dental and vision below.">
               <Input
                 type="number"
                 step="0.01"
@@ -889,7 +998,7 @@ export function CalculatorForm({
                 {...register("pto_per_hour", { valueAsNumber: true })}
               />
             </Field>
-            <Field label="401(k) ($/hr)">
+            <Field label="Fixed retirement cost ($/hr)" hint="Additional employer cost beyond the match.">
               <Input
                 type="number"
                 step="0.01"
@@ -921,33 +1030,83 @@ export function CalculatorForm({
         <CardHeader>
           <CardTitle>Health benefits</CardTitle>
           <CardDescription>
-            Monthly premiums. Only the employer share is included in margin.
+            Each monthly premium includes the base price plus the cost of each covered dependent.
+            Only the employer share increases expenses.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {(
-            [
-              ["general", "Medical"],
-              ["dental", "Dental"],
-              ["eye", "Vision"],
-            ] as const
-          ).map(([key, label]) => (
-            <div key={key} className="grid gap-3 sm:grid-cols-2">
-              <Field label={`${label} ($/mo)`}>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  {...register(`health.${key}.monthly_amount`, {
-                    valueAsNumber: true,
-                  })}
-                />
+          <Field label="Covered dependents" hint="Exclude the employee. This count is independent of H-4 filings.">
+            <Input type="number" min="0" step="1" {...register("dependent_count", { valueAsNumber: true })} />
+          </Field>
+          {([["general", "Medical"], ["dental", "Dental"], ["eye", "Vision"]] as const).map(([key, label]) => {
+            const benefit = health[key];
+            const total = (benefit.monthly_amount || 0) + (dependents || 0) * (benefit.per_dependent_monthly || 0);
+            return (
+              <div key={key} className="space-y-3 border-t border-line pt-3">
+                <div className="flex items-center justify-between text-sm font-semibold">
+                  <span>{label}</span>
+                  <span>{formatMoney(total)}/mo</span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Base premium ($/mo)">
+                    <Input type="number" step="0.01" min="0" aria-label={`${label} base premium`}
+                      {...register(`health.${key}.monthly_amount`, { valueAsNumber: true })} />
+                  </Field>
+                  <Field label="Per dependent ($/mo)">
+                    <Input type="number" step="0.01" min="0" aria-label={`${label} per dependent`}
+                      {...register(`health.${key}.per_dependent_monthly`, { valueAsNumber: true })} />
+                  </Field>
+                  <Field label="Paid by">
+                    <select className={selectClass} aria-label={`${label} paid by`} {...register(`health.${key}.paid_by`)}>
+                      {PAID_BY_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                      <option value="shared">Employer + employee</option>
+                    </select>
+                  </Field>
+                  {benefit.paid_by === "shared" && (
+                    <Field label="Employer share (%)" hint="The employee pays the remainder.">
+                      <Input type="number" min="0" max="100" step="0.01" required
+                        {...register(`health.${key}.employer_percentage`, { valueAsNumber: true })} />
+                    </Field>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>401(k)</CardTitle>
+          <CardDescription>
+            The employee contributes from gross pay. The employer matches a portion of those contributions up to a pay limit.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <YesNo label="Employee contributes" value={retirement.contribution_enabled}
+            onChange={(value) => setValue("retirement.contribution_enabled", value)} />
+          {retirement.contribution_enabled && (
+            <>
+              <Field label="Contribution (% of gross pay)">
+                <Input type="number" step="0.01" min="0" max="100" required
+                  {...register("retirement.contribution_percentage", { valueAsNumber: true })} />
               </Field>
-              <Field label="Paid By">
-                <PaidByField registration={register(`health.${key}.paid_by`)} />
-              </Field>
-            </div>
-          ))}
+              <YesNo label="Employer matches" value={retirement.matching_enabled}
+                onChange={(value) => setValue("retirement.matching_enabled", value)} />
+              {retirement.matching_enabled && (
+                <>
+                  <Field label="Match (% of contribution)">
+                    <Input type="number" step="0.01" min="0" max="100" required
+                      {...register("retirement.match_percentage", { valueAsNumber: true })} />
+                  </Field>
+                  <Field label="Match up to (% of gross pay)" hint="A 50% match on the first 6% of pay costs at most 3% of pay.">
+                    <Input type="number" step="0.01" min="0" max="100" required
+                      {...register("retirement.match_limit_percentage", { valueAsNumber: true })} />
+                  </Field>
+                </>
+              )}
+            </>
+          )}
         </CardContent>
       </Card>
 
@@ -1094,7 +1253,10 @@ export function CalculatorForm({
                 className="h-10 w-[180px] shrink-0"
                 disabled={loading}
               >
-                {loading ? "Calculating…" : "Calculate Margin"}
+                {loading ? "Calculating…" : calculationMode === "employee_pay"
+                  ? "Calculate Offer" : calculationMode === "client_rate"
+                    ? payType === "salaried" ? "Find Salary" : "Find Hourly Pay"
+                    : "Calculate Margin"}
               </Button>
             </>,
             actionsContainer,

@@ -34,6 +34,7 @@ export type ImmigrationFieldKey =
   | "h1b_attorney"
   | "h1b_premium"
   | "h4"
+  | "h4_per_child"
   | "h4_attorney"
   | "ead"
   | "ead_attorney"
@@ -54,15 +55,16 @@ export const IMMIGRATION_FIELD_LABELS: Record<ImmigrationFieldKey, string> = {
   h1b_filing: "H-1B Filing",
   h1b_attorney: "H-1B Attorney Fees",
   h1b_premium: "H-1B Premium Processing",
-  h4: "H-4",
+  h4: "H-4 Filing",
+  h4_per_child: "H-4 Fee per Child",
   h4_attorney: "H-4 Attorney Fees",
   ead: "EAD",
   ead_attorney: "H-4 EAD Attorney Fees",
   opt: "OPT",
   stem_opt: "STEM OPT",
   tn: "TN",
-  perm: "PERM",
-  i140: "I-140",
+  perm: "PERM Expenses",
+  i140: "I-140 Filing",
   h1_transfer_filing: "H-1B Transfer Filing Fees",
   h1_transfer_attorney: "Attorney / Legal Fees",
   h1_transfer_premium: "Premium Processing Fee",
@@ -82,7 +84,8 @@ export const IMMIGRATION_FIELDS_BY_VISA: Record<
   }
 > = {
   H1B: {
-    fields: ["h1b_filing", "h1b_premium", "h1b_attorney", "h4", "h4_attorney", "perm", "i140"],
+    fields: ["h1b_filing", "h1b_attorney", "h4", "h4_attorney"],
+    premiumField: "h1b_premium",
     additionalH4s: true,
   },
   "H1 Transfer": {
@@ -131,7 +134,32 @@ export const FREQUENCY_OPTIONS: { value: Frequency; label: string }[] = [
 
 export interface HealthBenefitInput {
   monthly_amount: number;
-  paid_by: PaidBy;
+  per_dependent_monthly: number;
+  paid_by: PaidBy | "shared";
+  employer_percentage: number;
+}
+
+export interface AttorneySchedule {
+  perm: number;
+  i140: number;
+  amortize_over_months: number;
+}
+
+export const US_STATES = (
+  "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT " +
+  "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY"
+).split(" ");
+
+export const SPONSORSHIP_STATUSES: VisaType[] = [
+  "H1B", "H1 Transfer", "H4 EAD", "OPT", "STEM OPT", "CPT", "TN",
+];
+
+interface RetirementPlan {
+  contribution_enabled: boolean;
+  contribution_percentage: number;
+  matching_enabled: boolean;
+  match_percentage: number;
+  match_limit_percentage: number;
 }
 
 export interface PayerAllocation {
@@ -183,7 +211,12 @@ export interface CostRateDraft {
 }
 
 export interface MarginCalculateRequest {
-  compensation:
+  solve_for?: "bill_rate" | "pay";
+  include_budget_offer?: boolean;
+  pay_type?: PayType;
+  monthly_paid_hours?: number;
+  retirement: RetirementPlan;
+  compensation?:
     | { pay_type: "salaried"; annual_salary: number }
     | {
         pay_type: "hourly";
@@ -191,7 +224,7 @@ export interface MarginCalculateRequest {
         monthly_paid_hours: number;
       };
   billing: {
-    bill_rate: number;
+    bill_rate?: number;
     monthly_billable_hours: number;
     net_term_days: number;
     annual_interest_rate: number;
@@ -215,11 +248,18 @@ export interface MarginCalculateRequest {
   employee_id: string | null;
   currency: string;
   health: {
+    dependent_count: number;
     general: HealthBenefitInput | null;
     dental: HealthBenefitInput | null;
     eye: HealthBenefitInput | null;
   };
   immigration: {
+    premium_enabled?: boolean;
+    h4_children?: number;
+    h4_per_child?: ImmigrationExpenseInput | null;
+    green_card_enabled: boolean;
+    attorney_state?: string;
+    attorney_fees_by_state?: Record<string, AttorneySchedule>;
     h1b_filing?: ImmigrationExpenseInput | null;
     h1b_attorney?: ImmigrationExpenseInput | null;
     h1b_premium?: ImmigrationExpenseInput | null;
@@ -256,6 +296,7 @@ export interface ExpenseBreakdown {
   workers_comp: number;
   pto: number;
   retirement: number;
+  employer_match: number;
   admin: number;
   visa: number;
   recruiter: number;
@@ -276,11 +317,16 @@ export interface PayerCostBreakdown {
 export interface SupplementalExpenseBreakdown {
   health: PayerCostBreakdown;
   immigration: PayerCostBreakdown;
+  retirement: PayerCostBreakdown;
   additional: PayerCostBreakdown;
   employer_monthly_total: number;
 }
 
-export interface MarginCalculateResponse {
+export interface MarginCalculateResponse extends MarginMetrics {
+  budget_offer?: MarginMetrics | null;
+}
+
+export interface MarginMetrics {
   employee_id: string | null;
   currency: string;
   bill_rate: number;
@@ -318,11 +364,6 @@ export interface MarginCalculateResponse {
   status: "profitable" | "break_even" | "loss";
 }
 
-export interface HealthBenefitForm {
-  monthly_amount: number;
-  paid_by: PaidBy;
-}
-
 export interface TimedExpenseForm {
   amount: number;
   frequency: Frequency;
@@ -356,7 +397,15 @@ export interface CalculatorFormValues {
   net_term_days: number;
   annual_interest_rate: number;
   visa_type: VisaType;
+  target_margin_percentage: number;
+  h1b_premium_enabled: "yes" | "no";
   h1_transfer_premium_enabled: "yes" | "no";
+  h4_children: number;
+  green_card_enabled: boolean;
+  attorney_state: string;
+  attorney_fees_by_state: Record<string, AttorneySchedule>;
+  dependent_count: number;
+  retirement: RetirementPlan;
   monthly_insurance: number;
   workers_comp_per_hour: number;
   pto_per_hour: number;
@@ -367,15 +416,16 @@ export interface CalculatorFormValues {
   sales_percentage: number;
   vms_percentage: number;
   health: {
-    general: HealthBenefitForm;
-    dental: HealthBenefitForm;
-    eye: HealthBenefitForm;
+    general: HealthBenefitInput;
+    dental: HealthBenefitInput;
+    eye: HealthBenefitInput;
   };
   immigration: {
     h1b_filing: TimedExpenseForm;
     h1b_attorney: TimedExpenseForm;
     h1b_premium: TimedExpenseForm;
     h4: TimedExpenseForm;
+    h4_per_child: TimedExpenseForm;
     h4_attorney: TimedExpenseForm;
     additional_h4s: AdditionalH4Form[];
     h1_transfer_additional_h4s: AdditionalH4Form[];
@@ -423,8 +473,9 @@ function emptyImmigrationForm(): CalculatorFormValues["immigration"] {
     h1b_filing: emptyTimedExpense({ amortize_over_months: 12 }),
     h1b_attorney: emptyTimedExpense({ amortize_over_months: 12 }),
     h1b_premium: emptyTimedExpense({ amortize_over_months: 12 }),
-    h4: emptyTimedExpense({ paid_by: "employee" }),
-    h4_attorney: emptyTimedExpense({ amortize_over_months: 12, paid_by: "employee" }),
+    h4: emptyTimedExpense({ amortize_over_months: 12 }),
+    h4_per_child: emptyTimedExpense({ amortize_over_months: 12 }),
+    h4_attorney: emptyTimedExpense({ amortize_over_months: 12 }),
     additional_h4s: [],
     h1_transfer_additional_h4s: [],
     ead: emptyTimedExpense({ amortize_over_months: 12 }),
@@ -433,10 +484,7 @@ function emptyImmigrationForm(): CalculatorFormValues["immigration"] {
     stem_opt: emptyTimedExpense({ amortize_over_months: 12 }),
     tn: emptyTimedExpense({ amortize_over_months: 12 }),
     perm: emptyTimedExpense({ amortize_over_months: 36 }),
-    i140: emptyTimedExpense({
-      amortize_over_months: 36,
-      paid_by: "client",
-    }),
+    i140: emptyTimedExpense({ amortize_over_months: 36 }),
     h1_transfer_filing: emptyTimedExpense({ amortize_over_months: 12 }),
     h1_transfer_attorney: emptyTimedExpense({ amortize_over_months: 12 }),
     h1_transfer_premium: emptyTimedExpense({ amortize_over_months: 12 }),
@@ -456,7 +504,7 @@ function emptyImmigrationForm(): CalculatorFormValues["immigration"] {
 export function createDefaultFormValues(): CalculatorFormValues {
   return {
     calculation_mode: "both",
-    pay_type: "hourly",
+    pay_type: "salaried",
     employee_id: "",
     currency: "USD",
     annual_salary: 140000,
@@ -467,8 +515,22 @@ export function createDefaultFormValues(): CalculatorFormValues {
     net_term_days: 0,
     annual_interest_rate: 7.6,
     visa_type: "H1B",
+    target_margin_percentage: 0,
+    h1b_premium_enabled: "no",
     h1_transfer_premium_enabled: "no",
-    monthly_insurance: 700,
+    h4_children: 0,
+    green_card_enabled: false,
+    attorney_state: "",
+    attorney_fees_by_state: {},
+    dependent_count: 0,
+    retirement: {
+      contribution_enabled: false,
+      contribution_percentage: 5,
+      matching_enabled: false,
+      match_percentage: 100,
+      match_limit_percentage: 4,
+    },
+    monthly_insurance: 0,
     workers_comp_per_hour: 0.35,
     pto_per_hour: 0,
     retirement_per_hour: 0,
@@ -478,9 +540,9 @@ export function createDefaultFormValues(): CalculatorFormValues {
     sales_percentage: 0,
     vms_percentage: 0,
     health: {
-      general: { monthly_amount: 0, paid_by: "employer" },
-      dental: { monthly_amount: 0, paid_by: "employer" },
-      eye: { monthly_amount: 0, paid_by: "employer" },
+      general: { monthly_amount: 700, paid_by: "employer", per_dependent_monthly: 0, employer_percentage: 50 },
+      dental: { monthly_amount: 0, paid_by: "employer", per_dependent_monthly: 0, employer_percentage: 50 },
+      eye: { monthly_amount: 0, paid_by: "employer", per_dependent_monthly: 0, employer_percentage: 50 },
     },
     immigration: emptyImmigrationForm(),
     additional_expenses: [],
@@ -557,7 +619,9 @@ export function randomFormValues(): CalculatorFormValues {
     }
   }
 
+  const defaults = createDefaultFormValues();
   return {
+    ...defaults,
     calculation_mode: "both",
     pay_type,
     employee_id: `EMP-${Math.floor(randomInRange(100, 999, 0))}`,
@@ -575,6 +639,7 @@ export function randomFormValues(): CalculatorFormValues {
     net_term_days: 0,
     annual_interest_rate: 7.6,
     visa_type,
+    h1b_premium_enabled: h1TransferPremiumEnabled,
     h1_transfer_premium_enabled: h1TransferPremiumEnabled,
     monthly_insurance: randomInRange(0, 1200, 0),
     workers_comp_per_hour: randomInRange(0, 0.8, 2),
@@ -587,14 +652,17 @@ export function randomFormValues(): CalculatorFormValues {
     vms_percentage: randomInRange(0, 5, 1),
     health: {
       general: {
+        ...defaults.health.general,
         monthly_amount: randomInRange(200, 800, 0),
         paid_by: "employer",
       },
       dental: {
+        ...defaults.health.dental,
         monthly_amount: randomInRange(0, 80, 0),
         paid_by: pickRandom(["employer", "employee"] as const),
       },
       eye: {
+        ...defaults.health.eye,
         monthly_amount: randomInRange(0, 40, 0),
         paid_by: pickRandom(["employer", "employee"] as const),
       },
@@ -617,36 +685,56 @@ function finiteNumber(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-function toHealthBenefit(benefit: HealthBenefitForm): HealthBenefitInput | null {
+function toHealthBenefit(benefit: HealthBenefitInput): HealthBenefitInput | null {
   const monthlyAmount = finiteNumber(benefit.monthly_amount);
-  if (monthlyAmount <= 0) return null;
-  return { monthly_amount: monthlyAmount, paid_by: benefit.paid_by };
+  const perDependent = finiteNumber(benefit.per_dependent_monthly);
+  if (!monthlyAmount && !perDependent) return null;
+  return {
+    ...benefit,
+    monthly_amount: monthlyAmount,
+    per_dependent_monthly: perDependent,
+    employer_percentage: benefit.paid_by === "shared" ? benefit.employer_percentage : 100,
+  };
+}
+
+function activeImmigrationFields(values: CalculatorFormValues) {
+  const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
+  const fields = [...applicable.fields];
+  const premium = values.visa_type === "H1B"
+    ? values.h1b_premium_enabled : values.h1_transfer_premium_enabled;
+  if (applicable.premiumField && premium === "yes") fields.push(applicable.premiumField);
+  if (applicable.additionalH4s && values.h4_children > 0) fields.push("h4_per_child");
+  if (values.green_card_enabled && SPONSORSHIP_STATUSES.includes(values.visa_type)) {
+    fields.push("perm", "i140");
+  }
+  return fields;
 }
 
 function toImmigrationPayload(
   values: CalculatorFormValues,
 ): MarginCalculateRequest["immigration"] {
   const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
+  const fields = activeImmigrationFields(values);
   const immigration: MarginCalculateRequest["immigration"] = {
     additional_h4s: [],
+    green_card_enabled: fields.includes("perm"),
   };
-  for (const key of applicable.fields) {
+  if (immigration.green_card_enabled && values.attorney_state) {
+    const state = values.attorney_state;
+    immigration.attorney_state = state;
+    immigration.attorney_fees_by_state = { [state]: values.attorney_fees_by_state[state] };
+  }
+  for (const key of fields) {
     immigration[key] = toImmigrationExpense(values.immigration[key]);
   }
   if (applicable.additionalH4s) {
+    immigration.h4_children = finiteNumber(values.h4_children);
+    immigration.premium_enabled = !!applicable.premiumField && fields.includes(applicable.premiumField);
     const listKey = applicable.additionalH4Key ?? "additional_h4s";
     immigration[listKey] = values.immigration[listKey].flatMap((item) => {
       const mapped = toImmigrationExpense(item, item.label.trim() || undefined);
       return mapped ? [mapped] : [];
     });
-  }
-  if (
-    applicable.premiumField &&
-    values.h1_transfer_premium_enabled === "yes"
-  ) {
-    immigration[applicable.premiumField] = toImmigrationExpense(
-      values.immigration[applicable.premiumField],
-    );
   }
   return immigration;
 }
@@ -674,20 +762,15 @@ export function immigrationAllocationError(
   values: CalculatorFormValues,
 ): string | null {
   const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
-  const items: TimedExpenseForm[] = applicable.fields.map(
-    (key) => values.immigration[key],
-  );
-  if (
-    applicable.premiumField &&
-    values.h1_transfer_premium_enabled === "yes"
-  ) {
-    items.push(values.immigration[applicable.premiumField]);
-  }
+  const items = activeImmigrationFields(values).map((key) => values.immigration[key]);
   if (applicable.additionalH4s) {
     const listKey = applicable.additionalH4Key ?? "additional_h4s";
     items.push(...values.immigration[listKey]);
   }
   for (const item of items) {
+    if (item.amount < 0 || (item.frequency === "one_time" && item.amortize_over_months < 0)) {
+      return "Immigration amounts and amortization months cannot be negative.";
+    }
     if (finiteNumber(item.amount) <= 0) continue;
     const message = payerAllocationMessage(item);
     if (message) return message;
@@ -741,10 +824,29 @@ export function toApiRequest(
 
   const employeeId = values.employee_id.trim();
 
+  const solvePay = values.calculation_mode === "client_rate";
+  const solveRate = values.calculation_mode === "employee_pay";
+  const target = targetMarginPercentage ??
+    (solvePay || solveRate ? values.target_margin_percentage : undefined);
+  const plan = values.retirement;
   return {
-    compensation,
+    ...(solvePay
+      ? {
+          solve_for: "pay" as const,
+          pay_type: values.pay_type,
+          ...(values.pay_type === "hourly" ? { monthly_paid_hours: finiteNumber(values.monthly_paid_hours) } : {}),
+        }
+      : { compensation }),
+    ...(solveRate ? { solve_for: "bill_rate" as const, include_budget_offer: true } : {}),
+    retirement: {
+      ...plan,
+      matching_enabled: plan.contribution_enabled && plan.matching_enabled,
+      contribution_percentage: finiteNumber(plan.contribution_percentage),
+      match_percentage: finiteNumber(plan.match_percentage),
+      match_limit_percentage: finiteNumber(plan.match_limit_percentage),
+    },
     billing: {
-      bill_rate: finiteNumber(values.bill_rate),
+      ...(!solveRate ? { bill_rate: finiteNumber(values.bill_rate) } : {}),
       monthly_billable_hours: finiteNumber(values.monthly_billable_hours),
       net_term_days: Math.max(
         0,
@@ -772,12 +874,13 @@ export function toApiRequest(
     employee_id: employeeId || null,
     currency: values.currency || "USD",
     health: {
+      dependent_count: finiteNumber(values.dependent_count),
       general: toHealthBenefit(values.health.general),
       dental: toHealthBenefit(values.health.dental),
       eye: toHealthBenefit(values.health.eye),
     },
-    ...(typeof targetMarginPercentage === "number"
-      ? { target_margin_percentage: targetMarginPercentage }
+    ...(typeof target === "number"
+      ? { target_margin_percentage: target }
       : {}),
     ...(payrollRates ? { payroll_rates: payrollRates } : {}),
     immigration: toImmigrationPayload(values),

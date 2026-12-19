@@ -27,6 +27,7 @@ class ExpenseBreakdown(BaseModel):
     workers_comp: float
     pto: float
     retirement: float
+    employer_match: float = 0.0
     admin: float
     visa: float
     recruiter: float
@@ -49,6 +50,7 @@ class PayerCostBreakdown(BaseModel):
 class SupplementalExpenseBreakdown(BaseModel):
     health: PayerCostBreakdown
     immigration: PayerCostBreakdown
+    retirement: PayerCostBreakdown = Field(default_factory=PayerCostBreakdown)
     additional: PayerCostBreakdown
     employer_monthly_total: float
 
@@ -90,8 +92,8 @@ class BreakEvenMetrics(BaseModel):
     hourly_billing_rate: float | None
 
 
-class MarginCalculateResponse(BaseModel):
-    """POST /api/v1/calculate-margin response body."""
+class MarginMetrics(BaseModel):
+    """One fully costed pay and billing scenario."""
 
     employee_id: str | None = None
     currency: str
@@ -102,6 +104,12 @@ class MarginCalculateResponse(BaseModel):
     financing: FinancingMetrics
     break_even: BreakEvenMetrics
     status: Literal["profitable", "break_even", "loss"]
+
+
+class MarginCalculateResponse(MarginMetrics):
+    """The original quote and, when requested and affordable, a budget-based offer."""
+
+    budget_offer: MarginMetrics | None = None
 
     model_config = {
         "json_schema_extra": {

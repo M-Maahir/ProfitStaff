@@ -33,7 +33,7 @@ Compensation = Annotated[
 class BillingInput(BaseModel):
     """Client billing inputs shared by both pay types."""
 
-    bill_rate: Annotated[float, Field(gt=0, description="Client billing rate per hour")]
+    bill_rate: Annotated[float | None, Field(gt=0, description="Client billing rate per hour")] = None
     monthly_billable_hours: Annotated[
         float, Field(ge=0, description="Hours billed to the client this month")
     ]
@@ -60,6 +60,11 @@ class EmploymentInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_visa_type(self) -> "EmploymentInput":
+        aliases = {
+            "Citizen": "US Citizen", "H1": "H1B", "H4EAD": "H4 EAD",
+            "GC": "Green Card", "GX": "Green Card",
+        }
+        self.visa_type = aliases.get(self.visa_type, self.visa_type)
         visa_types = get_visa_types()
         if self.visa_type not in visa_types:
             allowed = ", ".join(visa_types)
@@ -96,13 +101,37 @@ Frequency = Literal["monthly", "annual", "one_time"]
 
 class HealthBenefitInput(BaseModel):
     monthly_amount: Annotated[float, Field(ge=0)] = 0.0
-    paid_by: PaidBy = "employer"
+    per_dependent_monthly: Annotated[float, Field(ge=0)] = 0.0
+    paid_by: Literal["employer", "employee", "client", "shared"] = "employer"
+    employer_percentage: Annotated[float, Field(ge=0, le=100)] = 50.0
 
 
 class HealthInput(BaseModel):
+    dependent_count: Annotated[int, Field(ge=0)] = 0
     general: HealthBenefitInput | None = None
     dental: HealthBenefitInput | None = None
     eye: HealthBenefitInput | None = None
+
+
+class RetirementInput(BaseModel):
+    """Employee deferrals and employer match, expressed as percentages."""
+
+    contribution_enabled: bool = False
+    contribution_percentage: Annotated[float, Field(ge=0, le=100)] = 0
+    matching_enabled: bool = False
+    match_percentage: Annotated[float, Field(ge=0, le=100)] = 100
+    match_limit_percentage: Annotated[float, Field(ge=0, le=100)] = 100
+
+    @property
+    def employee_rate(self) -> float:
+        return self.contribution_percentage / 100 if self.contribution_enabled else 0
+
+    @property
+    def employer_rate(self) -> float:
+        if not self.matching_enabled:
+            return 0
+        eligible = min(self.employee_rate, self.match_limit_percentage / 100)
+        return eligible * self.match_percentage / 100
 
 
 class PayerAllocation(BaseModel):
@@ -137,7 +166,30 @@ class ImmigrationExpenseInput(BaseModel):
         return self
 
 
+StateCode = Literal[
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID",
+    "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO",
+    "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA",
+    "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+]
+
+
+class AttorneySchedule(BaseModel):
+    """Employer attorney fees for a single US state, by green card filing stage."""
+
+    perm: Annotated[float, Field(ge=0)] = 0
+    i140: Annotated[float, Field(ge=0)] = 0
+    amortize_over_months: Annotated[int, Field(gt=0)] = 36
+
+
 class ImmigrationInput(BaseModel):
+    premium_enabled: bool | None = None
+    h4_children: Annotated[int, Field(ge=0)] = 0
+    h4_per_child: ImmigrationExpenseInput | None = None
+    green_card_enabled: bool | None = None
+    attorney_state: StateCode | None = None
+    attorney_fees_by_state: dict[StateCode, AttorneySchedule] = Field(default_factory=dict)
+
     h1b_filing: ImmigrationExpenseInput | None = None
     h1b_attorney: ImmigrationExpenseInput | None = None
     h1b_premium: ImmigrationExpenseInput | None = None
@@ -159,6 +211,12 @@ class ImmigrationInput(BaseModel):
     h1_transfer_ead: ImmigrationExpenseInput | None = None
     h1_transfer_ead_attorney: ImmigrationExpenseInput | None = None
     h1_transfer_additional_h4s: list[ImmigrationExpenseInput] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_selected_schedule(self) -> "ImmigrationInput":
+        if self.attorney_state and self.attorney_state not in self.attorney_fees_by_state:
+            raise ValueError("Provide the attorney fee schedule for the selected state.")
+        return self
 
 
 class AdditionalExpenseInput(BaseModel):
@@ -185,7 +243,16 @@ class PayrollRateInput(BaseModel):
 class MarginCalculateRequest(BaseModel):
     """POST /api/v1/calculate-margin request body."""
 
-    compensation: Compensation
+    solve_for: Literal["margin", "bill_rate", "pay"] | None = None
+    include_budget_offer: bool = Field(
+        default=False,
+        description="Also calculate affordable pay using the requested gross amount as total revenue.",
+    )
+    compensation: Compensation | None = None
+    pay_type: Literal["salaried", "hourly"] = "salaried"
+    monthly_paid_hours: Annotated[float | None, Field(ge=0)] = None
+    desired_employer_margin: Annotated[float | None, Field(ge=0, lt=1)] = None
+    retirement: RetirementInput = Field(default_factory=RetirementInput)
     billing: BillingInput
     employment: EmploymentInput
     expenses: ExpensesInput = Field(default_factory=ExpensesInput)
@@ -196,8 +263,8 @@ class MarginCalculateRequest(BaseModel):
         float | None,
         Field(
             description=(
-                "When set, solve the client billing rate for this profit margin. "
-                "Omit it to calculate margin from the submitted billing rate."
+                "Target profit as a percentage of revenue, e.g. 20 for 20%. "
+                "Applies to the missing input. With both inputs, adjusts the billing rate."
             )
         ),
     ] = None
@@ -205,6 +272,36 @@ class MarginCalculateRequest(BaseModel):
     immigration: ImmigrationInput = Field(default_factory=ImmigrationInput)
     additional_expenses: list[AdditionalExpenseInput] = Field(default_factory=list)
     payroll_rates: PayrollRateInput | None = None
+
+    @model_validator(mode="after")
+    def validate_scenario(self) -> "MarginCalculateRequest":
+        if self.desired_employer_margin is not None:
+            if self.target_margin_percentage is not None:
+                raise ValueError("Provide only one margin target.")
+            self.target_margin_percentage = self.desired_employer_margin * 100
+        if self.solve_for is None:
+            if self.compensation is None:
+                self.solve_for = "pay"
+            elif self.billing.bill_rate is None or self.target_margin_percentage is not None:
+                self.solve_for = "bill_rate"
+            else:
+                self.solve_for = "margin"
+        if self.include_budget_offer and (
+            self.solve_for != "bill_rate" or self.billing.bill_rate is not None
+        ):
+            raise ValueError("A budget offer requires employee pay without a client rate.")
+        if self.solve_for != "pay" and self.compensation is None:
+            raise ValueError("Enter employee pay.")
+        if self.solve_for != "bill_rate" and self.billing.bill_rate is None:
+            raise ValueError("Enter a client billing rate.")
+        if self.solve_for == "margin" and self.target_margin_percentage is not None:
+            raise ValueError("Select pay or bill_rate to apply a target margin.")
+        if self.solve_for != "margin":
+            if self.target_margin_percentage is None:
+                self.target_margin_percentage = 0
+            if self.target_margin_percentage < 0 and (self.solve_for == "pay" or self.billing.bill_rate is None):
+                raise ValueError("Target margin must be at least 0%.")
+        return self
 
     @model_validator(mode="after")
     def validate_currency(self) -> "MarginCalculateRequest":
@@ -217,11 +314,11 @@ class MarginCalculateRequest(BaseModel):
     @classmethod
     def accept_flat_payload(cls, value: object) -> object:
         """Normalize the convenient flat payload while retaining the original API."""
-        if not isinstance(value, dict) or "compensation" in value:
+        if not isinstance(value, dict) or "compensation" in value or "billing" in value:
             return value
         data = dict(value)
-        pay_type = data.get("pay_type")
-        if pay_type == "salaried":
+        pay_type = data.get("pay_type", "salaried")
+        if pay_type == "salaried" and data.get("annual_salary") is not None:
             data["compensation"] = {
                 "pay_type": pay_type,
                 "annual_salary": data.get("annual_salary"),
@@ -229,7 +326,7 @@ class MarginCalculateRequest(BaseModel):
                     "standard_annual_hours", get_calculation_config().standard_annual_hours
                 ),
             }
-        elif pay_type == "hourly":
+        elif pay_type == "hourly" and data.get("hourly_pay_rate") is not None:
             data["compensation"] = {
                 "pay_type": pay_type,
                 "hourly_pay_rate": data.get("hourly_pay_rate"),
@@ -246,10 +343,10 @@ class MarginCalculateRequest(BaseModel):
         data["billing"] = billing
         data["employment"] = {"visa_type": data.get("visa_type")}
         raw_expenses = dict(data.get("expenses") or {})
-        data["commission"] = {
+        data.setdefault("commission", {
             name: raw_expenses.pop(name, 0)
             for name in ("recruiter_percentage", "sales_percentage", "vms_percentage")
-        }
+        })
         data["expenses"] = raw_expenses
         return data
 

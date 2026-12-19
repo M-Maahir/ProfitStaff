@@ -40,6 +40,10 @@ type SubmitOptions = {
   payrollRates?: PayrollRateOverride | null;
 };
 
+function displayedMargin(result: MarginCalculateResponse | null) {
+  return (result?.budget_offer ?? result)?.monthly.margin_percentage;
+}
+
 function targetFromDraft(
   draft: string | null,
   current: number | null | undefined,
@@ -55,8 +59,11 @@ export function MarginCalculator() {
   const [result, setResult] = useState<MarginCalculateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [solvedBillRate, setSolvedBillRate] = useState<{
-    rate: number;
+  const [solvedValues, setSolvedValues] = useState<{
+    rate?: number;
+    salary?: number;
+    hourly?: number;
+    target?: number;
     nonce: number;
   } | null>(null);
   const [marginDraft, setMarginDraft] = useState<string | null>(null);
@@ -113,7 +120,7 @@ export function MarginCalculator() {
       setMarginDraft(text);
       targetMarginRef.current = targetFromDraft(
         text,
-        result?.monthly.margin_percentage,
+        displayedMargin(result),
       );
     },
     [result],
@@ -128,36 +135,26 @@ export function MarginCalculator() {
       const allocationError = immigrationAllocationError(values);
       if (allocationError) {
         setMarginNotice(null);
+        if (!options?.fromApply && !options?.keepVisible) setResult(null);
         setError(allocationError);
         return allocationError;
       }
-      setScenario({
-        mode: values.calculation_mode,
-        payType: values.pay_type,
-      });
-      let target = options?.ignoreTargetMargin ? null : targetMarginRef.current;
+      // The form target wins unless HR explicitly applies the result editor.
+      const useDraft = options?.fromApply || values.calculation_mode === "both";
+      let target = useDraft && !options?.ignoreTargetMargin ? targetMarginRef.current : null;
       if (target === "invalid") {
         setMarginNotice(null);
         setError("Enter a valid margin percentage.");
         return "Enter a valid margin percentage.";
       }
-      if (
-        values.calculation_mode === "client_rate" &&
-        !options?.fromApply
-      ) {
-        setResult(null);
-        setMarginNotice(null);
-        const message =
-          "The calculation service prices a client billing rate from employee pay. It does not return the employee pay a client rate can support.";
-        setError(message);
-        return message;
-      }
-      if (
-        target == null &&
-        values.calculation_mode === "employee_pay" &&
-        !options?.fromApply
-      ) {
-        target = 0;
+      if (values.calculation_mode !== "both") {
+        target ??= values.target_margin_percentage;
+        if (!Number.isFinite(target) || target < 0 || target >= 100) {
+          const message = "Enter a target margin from 0% to less than 100%.";
+          setError(message);
+          setResult(null);
+          return message;
+        }
       }
       if (options?.fromApply || options?.keepVisible) setApplying(true);
       else setLoading(true);
@@ -169,23 +166,27 @@ export function MarginCalculator() {
       payrollRef.current = payrollRates;
       try {
         const data = await calculateMargin(toApiRequest(values, target, payrollRates));
+        setScenario({ mode: values.calculation_mode, payType: values.pay_type });
         setResult(data);
         if (typeof target === "number") {
-          setSolvedBillRate((current) => ({
-            rate: data.bill_rate,
+          setSolvedValues((current) => ({
+            ...(values.calculation_mode === "client_rate"
+              ? values.pay_type === "salaried"
+                ? { salary: data.annual.gross_pay }
+                : { hourly: data.hourly.standard_pay_cost ?? undefined }
+              : { rate: data.bill_rate }),
+            target: values.calculation_mode === "both" ? undefined : target,
             nonce: (current?.nonce ?? 0) + 1,
           }));
           if (options?.fromApply) {
             setMarginNotice({
               target,
-              achieved: data.monthly.margin_percentage,
+              achieved: displayedMargin(data) ?? null,
             });
           }
         }
       } catch (err) {
-        if (typeof target !== "number") {
-          setResult(null);
-        }
+        if (!options?.fromApply && !options?.keepVisible) setResult(null);
         const message = err instanceof Error ? err.message : "Calculation failed";
         setError(message);
         return message;
@@ -230,8 +231,8 @@ export function MarginCalculator() {
         <div className="min-w-0 pb-4 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
           <CalculatorForm
             onSubmit={handleSubmit}
-            loading={loading}
-            solvedBillRate={solvedBillRate}
+            loading={loading || applying}
+            solvedValues={solvedValues}
             onRegisterApply={registerApply}
             onRegisterRates={(editor) => {
               rateEditorRef.current = editor;
@@ -250,7 +251,7 @@ export function MarginCalculator() {
             canApply={
               typeof targetFromDraft(
                 marginDraft,
-                result?.monthly.margin_percentage,
+                displayedMargin(result),
               ) === "number"
             }
             applying={applying}

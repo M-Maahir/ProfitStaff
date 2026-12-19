@@ -22,5 +22,6 @@ def calculate_revenue(billing: BillingInput) -> RevenueResult:
     Returns:
         Monthly and annual revenue (annual = monthly × 12).
     """
+    assert billing.bill_rate is not None
     monthly = billing.bill_rate * billing.monthly_billable_hours
     return RevenueResult(monthly_revenue=monthly, annual_revenue=monthly * 12.0)

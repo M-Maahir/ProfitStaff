@@ -50,13 +50,14 @@ interface ResultsPanelProps {
 
 const EXPENSE_LINES: { key: keyof ExpenseBreakdown; label: string }[] = [
   { key: "gross_pay", label: "Gross Pay" },
-  { key: "insurance", label: "Insurance" },
+  { key: "insurance", label: "Other Insurance" },
   { key: "fica", label: "FICA" },
   { key: "futa", label: "FUTA" },
   { key: "suta", label: "SUTA" },
   { key: "workers_comp", label: "Workers Comp" },
   { key: "pto", label: "PTO" },
-  { key: "retirement", label: "401(k)" },
+  { key: "retirement", label: "Fixed retirement cost" },
+  { key: "employer_match", label: "401(k) Match" },
   { key: "admin", label: "Administration" },
   { key: "visa", label: "Visa (Hourly)" },
   { key: "recruiter", label: "Recruiter" },
@@ -69,11 +70,12 @@ const EXPENSE_LINES: { key: keyof ExpenseBreakdown; label: string }[] = [
 ];
 
 const PAYER_ROWS: {
-  key: keyof Pick<SupplementalExpenseBreakdown, "health" | "immigration" | "additional">;
+  key: keyof Pick<SupplementalExpenseBreakdown, "health" | "immigration" | "retirement" | "additional">;
   label: string;
 }[] = [
   { key: "health", label: "Health" },
   { key: "immigration", label: "Immigration" },
+  { key: "retirement", label: "401(k)" },
   { key: "additional", label: "Other Expenses" },
 ];
 
@@ -130,6 +132,75 @@ function MetricGrid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-2 gap-x-4 gap-y-3">{children}</div>;
 }
 
+function BudgetOfferCard({
+  quote,
+  payType,
+  money,
+}: {
+  quote: MarginCalculateResponse;
+  payType: PayType;
+  money: (value: number | null | undefined) => string;
+}) {
+  const offer = quote.budget_offer;
+  const hourly = payType === "hourly";
+  const unit = hourly ? "/hour" : "/year";
+  const requested = hourly ? quote.hourly.standard_pay_cost : quote.annual.gross_pay;
+  const offered = hourly ? offer?.hourly.standard_pay_cost : offer?.annual.gross_pay;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{hourly ? "Hourly pay you can offer" : "Annual salary you can offer"}</CardTitle>
+        <CardDescription>
+          The requested {money(requested)}{unit} is the total budget for pay, expenses and profit.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {offer ? (
+          <>
+            <div className="rounded-md bg-primary px-4 py-4 text-white">
+              <p className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-[2.375rem] font-bold leading-none tracking-tight tabular-nums">
+                  {money(offered)}
+                </span>
+                <span className="text-base text-white/80">{unit}</span>
+              </p>
+              <p className="mt-2 text-sm text-white/90">
+                {money(offer.monthly.gross_pay)} gross per month · {formatPercent(offer.monthly.margin_percentage)} profit margin
+              </p>
+            </div>
+            <dl className="space-y-2 text-sm tabular-nums">
+              <div className="flex justify-between gap-3">
+                <dt>Annual budget</dt><dd>{money(offer.annual.revenue)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt>Employer expenses</dt><dd>− {money(offer.annual.total_cost - offer.annual.gross_pay)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt>Company profit</dt><dd>− {money(offer.annual.profit)}</dd>
+              </div>
+              <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold">
+                <dt>Annual gross pay</dt><dd>{money(offer.annual.gross_pay)}</dd>
+              </div>
+            </dl>
+          </>
+        ) : (
+          <p role="alert" className="text-sm text-negative">
+            This budget leaves no room for a positive offer after expenses and target profit.
+          </p>
+        )}
+        <div className="rounded-md border border-line bg-selected px-3 py-3">
+          <p className="text-sm font-semibold">Client rate to pay the full request</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums">{money(quote.bill_rate)}/hour</p>
+          <p className="mt-1 text-xs leading-5 text-muted">
+            At this rate you can pay {money(requested)}{unit}, cover employer expenses
+            and meet the target margin.
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function OfferCard({
   result,
   mode,
@@ -148,32 +219,14 @@ function OfferCard({
   const profitLabel =
     profit > 0 ? "Profit" : profit < 0 ? "Loss" : "Break-Even";
 
-  const headline =
-    mode === "employee_pay"
-      ? "Client Billing Rate Required"
-      : payType === "hourly"
-        ? mode === "client_rate"
-          ? "Hourly Pay You Can Give"
-          : "Hourly Pay"
-        : mode === "client_rate"
-          ? "Annual Salary You Can Give"
-          : "Annual Salary";
-
-  const amount =
-    mode === "employee_pay"
-      ? clientRate
-      : payType === "hourly"
-        ? hourlyPay
-        : annualPay;
-  const unit = mode === "employee_pay" || payType === "hourly" ? "/hour" : "/year";
-  const supporting =
-    mode === "employee_pay"
-      ? payType === "hourly"
-        ? `${money(hourlyPay)} an hour · ${money(annualPay)} a year`
-        : `${money(annualPay)} a year`
-      : payType === "hourly"
-        ? `${money(annualPay)} a year`
-        : `${money(hourlyPay)} an hour`;
+  const headline = payType === "hourly"
+    ? mode === "client_rate" ? "Maximum Hourly Pay" : "Hourly Pay"
+    : mode === "client_rate" ? "Maximum Annual Salary" : "Annual Salary";
+  const amount = payType === "hourly" ? hourlyPay : annualPay;
+  const unit = payType === "hourly" ? "/hour" : "/year";
+  const supporting = payType === "hourly"
+    ? `${money(annualPay)} a year`
+    : `${money(hourlyPay)} an hour`;
 
   const profitPill =
     profit > 0
@@ -212,18 +265,12 @@ function OfferCard({
           </div>
         </div>
         <MetricGrid>
-          {mode === "employee_pay" ? (
-            <Metric
-              label={payType === "hourly" ? "Hourly Pay" : "Annual Salary"}
-              value={money(payType === "hourly" ? hourlyPay : annualPay)}
-            />
-          ) : (
-            <Metric label="Client Hourly Rate" value={money(clientRate)} />
-          )}
+          <Metric label="Client Hourly Rate" value={money(clientRate)} />
           <Metric
             label={payType === "hourly" ? "Annual Salary" : "Hourly Equivalent"}
             value={money(payType === "hourly" ? annualPay : hourlyPay)}
           />
+          <Metric label="Profit Margin" value={formatPercent(result.monthly.margin_percentage)} />
           <Metric
             label="Monthly Profit or Loss"
             value={money(profit)}
@@ -294,7 +341,7 @@ function MarginInput({
           {differs ? (
             <p>
               Achieved margin: {achievedText}. The {notice.target}% target differs
-              because the billing rate is rounded to cents.
+              because the calculated amount is rounded to cents.
             </p>
           ) : null}
         </div>
@@ -308,7 +355,7 @@ function payerHasAmount(costs: PayerCostBreakdown): boolean {
 }
 
 export function ResultsPanel({
-  result,
+  result: quote,
   error,
   loading,
   marginDraft,
@@ -339,7 +386,7 @@ export function ResultsPanel({
     );
   }
 
-  if (!result) {
+  if (!quote) {
     return (
       <Card className={error ? "border-negative" : undefined}>
         <CardHeader>
@@ -352,6 +399,8 @@ export function ResultsPanel({
     );
   }
 
+  const employeePay = calculationMode === "employee_pay";
+  const result = employeePay ? quote.budget_offer ?? quote : quote;
   const currency = result.currency || "USD";
   const money = (value: number | null | undefined) => formatCurrency(value, currency);
   const statusLabel =
@@ -371,7 +420,16 @@ export function ResultsPanel({
 
   return (
     <div className="space-y-4">
-      <OfferCard result={result} mode={calculationMode} payType={payType} money={money} />
+      {employeePay ? (
+        <>
+          <BudgetOfferCard quote={quote} payType={payType} money={money} />
+          <h2 className="text-base font-semibold">
+            {quote.budget_offer ? "Offer breakdown" : "Full request breakdown"}
+          </h2>
+        </>
+      ) : (
+        <OfferCard result={result} mode={calculationMode} payType={payType} money={money} />
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Per billable hour</CardTitle>
@@ -394,7 +452,7 @@ export function ResultsPanel({
               value={money(result.break_even.hourly_billing_rate)}
               emphasis
             />
-            <Metric label="Costs Beyond Pay" value={money(result.monthly.additional_expenses)} />
+            <Metric label="Costs Beyond Pay / month" value={money(result.monthly.additional_expenses)} />
           </MetricGrid>
         </CardContent>
       </Card>
@@ -486,8 +544,8 @@ export function ResultsPanel({
         <CardHeader>
           <CardTitle>Who pays</CardTitle>
           <CardDescription>
-            Monthly equivalent of health, immigration, and other expenses.
-            Employer amounts are included in total cost.
+            Monthly costs by payer. Employee 401(k) contributions come from gross pay.
+            Only employer amounts increase total cost.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -535,7 +593,7 @@ export function ResultsPanel({
             </div>
           ) : (
             <p className="text-sm text-muted">
-              No health, immigration, or other expenses in this calculation.
+              No health, immigration, 401(k), or other expenses in this calculation.
             </p>
           )}
         </CardContent>

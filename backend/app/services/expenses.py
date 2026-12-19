@@ -10,6 +10,7 @@ from app.schemas.request import (
     HealthInput,
     ImmigrationExpenseInput,
     ImmigrationInput,
+    RetirementInput,
 )
 from app.schemas.response import ExpenseBreakdown, PayerCostBreakdown, SupplementalExpenseBreakdown
 
@@ -102,6 +103,16 @@ def applicable_immigration_entries(
 ) -> list[ImmigrationExpenseInput]:
     """Return only immigration expenses that apply to the selected visa."""
     allowed = _IMMIGRATION_FIELDS_BY_VISA.get(visa_type, frozenset())
+    if immigration.premium_enabled is False:
+        allowed = allowed.difference({"h1b_premium", "h1_transfer_premium"})
+    # Legacy payloads included PERM and I-140 only for H1B.
+    sponsorship = immigration.green_card_enabled
+    if sponsorship is None:
+        sponsorship = visa_type == "H1B"
+    if sponsorship and visa_type in {"H1B", "H1 Transfer", "H4 EAD", "OPT", "STEM OPT", "CPT", "TN"}:
+        allowed = allowed.union({"perm", "i140"})
+    else:
+        allowed = allowed.difference({"perm", "i140"})
     entries = [
         entry
         for name in _SINGLE_IMMIGRATION_FIELDS
@@ -111,6 +122,16 @@ def applicable_immigration_entries(
         entries.extend(immigration.additional_h4s)
     if "h1_transfer_additional_h4s" in allowed:
         entries.extend(immigration.h1_transfer_additional_h4s)
+    if visa_type in {"H1B", "H1 Transfer"} and immigration.h4_children and immigration.h4_per_child:
+        fee = immigration.h4_per_child
+        entries.append(fee.model_copy(update={"amount": fee.amount * immigration.h4_children}))
+    if "perm" in allowed and immigration.attorney_state:
+        schedule = immigration.attorney_fees_by_state.get(immigration.attorney_state)
+        if schedule:
+            entries.append(ImmigrationExpenseInput(
+                amount=schedule.perm + schedule.i140,
+                amortize_over_months=schedule.amortize_over_months,
+            ))
     return entries
 
 
@@ -120,11 +141,16 @@ def calculate_supplemental_expenses(
     additional_expenses: list[AdditionalExpenseInput],
     visa_type: str,
 ) -> SupplementalExpenseBreakdown:
-    health_items = [
-        (benefit.monthly_amount, benefit.paid_by)
-        for benefit in (health.general, health.dental, health.eye)
-        if benefit is not None
-    ]
+    health_items = []
+    for benefit in (health.general, health.dental, health.eye):
+        if benefit is None:
+            continue
+        total = benefit.monthly_amount + health.dependent_count * benefit.per_dependent_monthly
+        if benefit.paid_by == "shared":
+            employer = total * benefit.employer_percentage / 100
+            health_items.extend([(employer, "employer"), (total - employer, "employee")])
+        else:
+            health_items.append((total, benefit.paid_by))
     immigration_entries = applicable_immigration_entries(visa_type, immigration)
     immigration_items = [
         share
@@ -160,6 +186,7 @@ def calculate_expenses(
     visa_type: str,
     payroll_rates: VisaPayrollRates | None = None,
     expenses: ExpensesInput,
+    retirement_plan: RetirementInput,
     commission: CommissionInput,
     health: HealthInput,
     immigration: ImmigrationInput,
@@ -175,6 +202,11 @@ def calculate_expenses(
     supplemental = calculate_supplemental_expenses(
         health, immigration, additional_expenses, visa_type
     )
+    match = monthly_gross_pay * retirement_plan.employer_rate
+    supplemental.retirement = PayerCostBreakdown(
+        employer=match, employee=monthly_gross_pay * retirement_plan.employee_rate
+    )
+    supplemental.employer_monthly_total += match
     health_cost = supplemental.health.employer
     immigration_cost = supplemental.immigration.employer
     other_cost = supplemental.additional.employer
@@ -202,6 +234,7 @@ def calculate_expenses(
 
         breakdown = ExpenseBreakdown(
             gross_pay=monthly_gross_pay,
+            employer_match=match,
             insurance=insurance,
             fica=fica,
             futa=futa,
@@ -226,6 +259,7 @@ def calculate_expenses(
             + workers_comp
             + pto
             + retirement
+            + match
             + admin
             + visa
             + recruiter
@@ -245,6 +279,7 @@ def calculate_expenses(
         fica = monthly_gross_pay * rates.fica_rate
         breakdown = ExpenseBreakdown(
             gross_pay=monthly_gross_pay,
+            employer_match=match,
             insurance=insurance,
             fica=fica,
             futa=0.0,
@@ -261,7 +296,7 @@ def calculate_expenses(
             immigration=immigration_cost,
             other=other_cost,
         )
-        additional = insurance + fica + health_cost + immigration_cost + other_cost
+        additional = insurance + fica + match + health_cost + immigration_cost + other_cost
         total_cost = monthly_gross_pay + additional
         total_cost_per_hour = None
         non_commission_per_hour = None
