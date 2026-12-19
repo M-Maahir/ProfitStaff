@@ -1050,6 +1050,135 @@ def test_reported_money_reconciles_and_target_margin_is_exact(client: TestClient
     assert round(monthly["gross_pay"] + employer_lines, 2) == monthly["total_cost"]
 
 
+def test_additional_expense_allocation_uses_only_employer_share(client: TestClient) -> None:
+    employer_only = _post(
+        client,
+        {
+            **_split_payload("salaried", {}),
+            "additional_expenses": [
+                {
+                    "category": "technology",
+                    "name": "Laptop",
+                    "amount": 200,
+                    "frequency": "monthly",
+                    "paid_by": "employer",
+                }
+            ],
+        },
+    )
+    split = _post(
+        client,
+        {
+            **_split_payload("salaried", {}),
+            "additional_expenses": [
+                {
+                    "category": "technology",
+                    "name": "Laptop",
+                    "amount": 200,
+                    "frequency": "monthly",
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employer", "percentage": 70},
+                        {"payer": "employee", "percentage": 30},
+                    ],
+                }
+            ],
+        },
+    )
+    shares = split["monthly"]["supplemental_expense_breakdown"]["additional"]
+    assert shares["employer"] == 140
+    assert shares["employee"] == 60
+    assert shares["client"] == 0
+    assert split["monthly"]["expense_breakdown"]["other"] == 140
+    assert employer_only["monthly"]["expense_breakdown"]["other"] == 200
+    assert split["monthly"]["total_cost"] == employer_only["monthly"]["total_cost"] - 60
+    payers = {
+        (line["payer"], line["monthly"])
+        for line in split["cost_lines"]
+        if line["group"] == "other"
+    }
+    assert payers == {("employer", 140.0), ("employee", 60.0)}
+
+    invalid = client.post(
+        "/api/v1/calculate-margin",
+        json={
+            **_split_payload("salaried", {}),
+            "additional_expenses": [
+                {
+                    "category": "technology",
+                    "name": "Laptop",
+                    "amount": 200,
+                    "frequency": "monthly",
+                    "allocations": [
+                        {"payer": "employer", "percentage": 40},
+                        {"payer": "employee", "percentage": 40},
+                    ],
+                }
+            ],
+        },
+    )
+    assert invalid.status_code == 422
+
+
+def test_health_allocation_uses_only_employer_share(client: TestClient) -> None:
+    employer_only = _post(
+        client,
+        {
+            **_split_payload("salaried", {}),
+            "health": {
+                "general": {"monthly_amount": 200, "paid_by": "employer"},
+            },
+        },
+    )
+    split = _post(
+        client,
+        {
+            **_split_payload("salaried", {}),
+            "health": {
+                "general": {
+                    "monthly_amount": 200,
+                    "paid_by": "employer",
+                    "allocations": [
+                        {"payer": "employer", "percentage": 50},
+                        {"payer": "employee", "percentage": 30},
+                        {"payer": "client", "percentage": 20},
+                    ],
+                },
+            },
+        },
+    )
+    shares = split["monthly"]["supplemental_expense_breakdown"]["health"]
+    assert shares["employer"] == 100
+    assert shares["employee"] == 60
+    assert shares["client"] == 40
+    assert split["monthly"]["expense_breakdown"]["health"] == 100
+    assert employer_only["monthly"]["expense_breakdown"]["health"] == 200
+    assert split["monthly"]["total_cost"] == employer_only["monthly"]["total_cost"] - 100
+    payers = {
+        (line["payer"], line["monthly"])
+        for line in split["cost_lines"]
+        if line["group"] == "benefits" and line["key"].startswith("health_")
+    }
+    assert payers == {("employer", 100.0), ("employee", 60.0), ("client", 40.0)}
+
+    invalid = client.post(
+        "/api/v1/calculate-margin",
+        json={
+            **_split_payload("salaried", {}),
+            "health": {
+                "general": {
+                    "monthly_amount": 200,
+                    "allocations": [
+                        {"payer": "employer", "percentage": 40},
+                        {"payer": "employee", "percentage": 40},
+                    ],
+                }
+            },
+        },
+    )
+    assert invalid.status_code == 422
+
+
 def test_calculation_defaults_come_from_configuration(client: TestClient) -> None:
     response = client.get("/api/v1/calculation-defaults")
     assert response.status_code == 200

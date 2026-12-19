@@ -137,6 +137,18 @@ export interface HealthBenefitInput {
   per_dependent_monthly: number;
   paid_by: PaidBy | "shared";
   employer_percentage: number;
+  allocations?: PayerAllocation[];
+}
+
+export interface PayerSplitForm {
+  paid_by: PaidBy;
+  payers: PaidBy[];
+  payer_percentages: Record<PaidBy, number>;
+}
+
+export interface HealthBenefitForm extends PayerSplitForm {
+  monthly_amount: number;
+  per_dependent_monthly: number;
 }
 
 export interface AttorneySchedule {
@@ -183,6 +195,7 @@ export interface AdditionalExpenseInput {
   frequency: Frequency;
   amortize_over_months?: number;
   paid_by: PaidBy;
+  allocations?: PayerAllocation[];
 }
 
 export interface PayrollRateOverride {
@@ -377,13 +390,10 @@ export interface MarginMetrics {
   cost_lines: CostLine[];
 }
 
-export interface TimedExpenseForm {
+export interface TimedExpenseForm extends PayerSplitForm {
   amount: number;
   frequency: Frequency;
   amortize_over_months: number;
-  paid_by: PaidBy;
-  payers: PaidBy[];
-  payer_percentages: Record<PaidBy, number>;
 }
 
 export interface AdditionalH4Form extends TimedExpenseForm {
@@ -429,9 +439,9 @@ export interface CalculatorFormValues {
   sales_percentage: number;
   vms_percentage: number;
   health: {
-    general: HealthBenefitInput;
-    dental: HealthBenefitInput;
-    eye: HealthBenefitInput;
+    general: HealthBenefitForm;
+    dental: HealthBenefitForm;
+    eye: HealthBenefitForm;
   };
   immigration: {
     h1b_filing: TimedExpenseForm;
@@ -465,6 +475,20 @@ const EMPTY_PAYER_PERCENTAGES: Record<PaidBy, number> = {
   employee: 0,
   client: 0,
 };
+
+function emptyHealthBenefit(
+  partial: Partial<HealthBenefitForm> = {},
+): HealthBenefitForm {
+  const paidBy = partial.paid_by ?? "employer";
+  return {
+    monthly_amount: 0,
+    per_dependent_monthly: 0,
+    payer_percentages: { ...EMPTY_PAYER_PERCENTAGES },
+    ...partial,
+    paid_by: paidBy,
+    payers: partial.payers?.length ? partial.payers : [paidBy],
+  };
+}
 
 function emptyTimedExpense(
   partial: Partial<TimedExpenseForm> = {},
@@ -553,9 +577,9 @@ export function createDefaultFormValues(): CalculatorFormValues {
     sales_percentage: 0,
     vms_percentage: 0,
     health: {
-      general: { monthly_amount: 700, paid_by: "employer", per_dependent_monthly: 0, employer_percentage: 50 },
-      dental: { monthly_amount: 0, paid_by: "employer", per_dependent_monthly: 0, employer_percentage: 50 },
-      eye: { monthly_amount: 0, paid_by: "employer", per_dependent_monthly: 0, employer_percentage: 50 },
+      general: emptyHealthBenefit({ monthly_amount: 700 }),
+      dental: emptyHealthBenefit(),
+      eye: emptyHealthBenefit(),
     },
     immigration: emptyImmigrationForm(),
     additional_expenses: [],
@@ -587,9 +611,20 @@ function randomTimedExpense(
   });
 }
 
-/** Populate the calculator with plausible random demo inputs. */
-export function randomFormValues(): CalculatorFormValues {
-  const pay_type = "hourly" as const;
+/** Populate the calculator with plausible random demo inputs for the current selection. */
+export function randomFormValues(
+  current: Pick<
+    CalculatorFormValues,
+    | "calculation_mode"
+    | "pay_type"
+    | "annual_salary"
+    | "hourly_pay_rate"
+    | "monthly_paid_hours"
+    | "bill_rate"
+  >,
+): CalculatorFormValues {
+  const pay_type = current.pay_type;
+  const calculation_mode = current.calculation_mode;
   const visa_type = pickRandom(VISA_OPTIONS);
   const applicableImmigration = IMMIGRATION_FIELDS_BY_VISA[visa_type];
   const monthly_billable_hours = pickRandom([120, 140, 152, 160, 168, 176]);
@@ -635,19 +670,28 @@ export function randomFormValues(): CalculatorFormValues {
   const defaults = createDefaultFormValues();
   return {
     ...defaults,
-    calculation_mode: "both",
+    calculation_mode,
     pay_type,
     employee_id: `EMP-${Math.floor(randomInRange(100, 999, 0))}`,
     currency: "USD",
-    annual_salary: randomInRange(90000, 180000, 0),
-    hourly_pay_rate: randomInRange(45, 95, 0),
-    monthly_paid_hours: pickRandom([
-      monthly_billable_hours,
-      monthly_billable_hours,
-      Math.max(80, monthly_billable_hours - 16),
-      monthly_billable_hours + 8,
-    ]),
-    bill_rate,
+    annual_salary:
+      pay_type === "salaried" && calculation_mode !== "client_rate"
+        ? randomInRange(90000, 180000, 0)
+        : current.annual_salary,
+    hourly_pay_rate:
+      pay_type === "hourly" && calculation_mode !== "client_rate"
+        ? randomInRange(45, 95, 0)
+        : current.hourly_pay_rate,
+    monthly_paid_hours:
+      pay_type === "hourly"
+        ? pickRandom([
+            monthly_billable_hours,
+            monthly_billable_hours,
+            Math.max(80, monthly_billable_hours - 16),
+            monthly_billable_hours + 8,
+          ])
+        : current.monthly_paid_hours,
+    bill_rate: calculation_mode === "employee_pay" ? current.bill_rate : bill_rate,
     monthly_billable_hours,
     net_term_days: 0,
     annual_interest_rate: 7.6,
@@ -668,17 +712,16 @@ export function randomFormValues(): CalculatorFormValues {
         ...defaults.health.general,
         monthly_amount: randomInRange(200, 800, 0),
         paid_by: "employer",
+        payers: ["employer"],
       },
-      dental: {
-        ...defaults.health.dental,
+      dental: emptyHealthBenefit({
         monthly_amount: randomInRange(0, 80, 0),
         paid_by: pickRandom(["employer", "employee"] as const),
-      },
-      eye: {
-        ...defaults.health.eye,
+      }),
+      eye: emptyHealthBenefit({
         monthly_amount: randomInRange(0, 40, 0),
         paid_by: pickRandom(["employer", "employee"] as const),
-      },
+      }),
     },
     immigration,
     additional_expenses: Array.from({ length: extraExpenseCount }, (_, index) => ({
@@ -698,15 +741,24 @@ function finiteNumber(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-function toHealthBenefit(benefit: HealthBenefitInput): HealthBenefitInput | null {
+function toHealthBenefit(benefit: HealthBenefitForm): HealthBenefitInput | null {
   const monthlyAmount = finiteNumber(benefit.monthly_amount);
   const perDependent = finiteNumber(benefit.per_dependent_monthly);
   if (!monthlyAmount && !perDependent) return null;
+  const payers = benefit.payers?.length ? benefit.payers : [benefit.paid_by];
   return {
-    ...benefit,
     monthly_amount: monthlyAmount,
     per_dependent_monthly: perDependent,
-    employer_percentage: benefit.paid_by === "shared" ? benefit.employer_percentage : 100,
+    paid_by: payers[0] ?? benefit.paid_by,
+    employer_percentage: 100,
+    ...(payers.length > 1
+      ? {
+          allocations: payers.map((payer) => ({
+            payer,
+            percentage: finiteNumber(benefit.payer_percentages?.[payer]),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -753,7 +805,7 @@ function toImmigrationPayload(
 }
 
 export function payerAllocationMessage(
-  item: Pick<TimedExpenseForm, "payers" | "payer_percentages">,
+  item: Pick<PayerSplitForm, "payers" | "payer_percentages">,
 ): string | null {
   const payers = item.payers ?? [];
   if (payers.length === 0) return "Select at least one payer.";
@@ -786,6 +838,19 @@ export function immigrationAllocationError(
     }
     if (finiteNumber(item.amount) <= 0) continue;
     const message = payerAllocationMessage(item);
+    if (message) return message;
+  }
+  for (const item of values.additional_expenses) {
+    if (finiteNumber(item.amount) <= 0) continue;
+    const message = payerAllocationMessage(item);
+    if (message) return message;
+  }
+  for (const benefit of [values.health.general, values.health.dental, values.health.eye]) {
+    const total =
+      finiteNumber(benefit.monthly_amount) +
+      finiteNumber(values.dependent_count) * finiteNumber(benefit.per_dependent_monthly);
+    if (total <= 0) continue;
+    const message = payerAllocationMessage(benefit);
     if (message) return message;
   }
   return null;
@@ -908,6 +973,7 @@ export function toApiRequest(
       const category = item.category.trim();
       if (amount <= 0 || (!name && !category)) return [];
       const months = Math.round(finiteNumber(item.amortize_over_months));
+      const payers = item.payers?.length ? item.payers : [item.paid_by];
       return [
         {
           category: category || "general",
@@ -917,7 +983,15 @@ export function toApiRequest(
           ...(item.frequency === "one_time" && months > 0
             ? { amortize_over_months: months }
             : {}),
-          paid_by: item.paid_by,
+          paid_by: payers[0] ?? item.paid_by,
+          ...(payers.length > 1
+            ? {
+                allocations: payers.map((payer) => ({
+                  payer,
+                  percentage: finiteNumber(item.payer_percentages?.[payer]),
+                })),
+              }
+            : {}),
         },
       ];
     }),

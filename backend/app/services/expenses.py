@@ -50,7 +50,10 @@ def _payer_breakdown(items: list[tuple[float, str]]) -> PayerCostBreakdown:
     return PayerCostBreakdown(**totals)
 
 
-def _allocated_items(monthly: float, item: ImmigrationExpenseInput) -> list[tuple[float, str]]:
+def _allocated_items(
+    monthly: float,
+    item: ImmigrationExpenseInput | AdditionalExpenseInput,
+) -> list[tuple[float, str]]:
     """Split an already monthly amount. A missing allocation is 100% paid_by."""
     if item.allocations:
         return [
@@ -218,6 +221,11 @@ def _health_shares(
     total = _health_total(benefit, dependent_count)
     if total == 0 or benefit is None:
         return []
+    if benefit.allocations:
+        return [
+            (share.payer, total * share.percentage / 100.0)
+            for share in benefit.allocations
+        ]
     if benefit.paid_by == "shared":
         employer = total * benefit.employer_percentage / 100.0
         shares = [("employer", employer), ("employee", total - employer)]
@@ -284,15 +292,16 @@ def build_cost_lines(
 
     for index, item in enumerate(additional_expenses):
         monthly = _monthly_amount(item.amount, item.frequency, item.amortize_over_months)
-        line = _cost_line(
-            f"other_{index}_{item.paid_by}",
-            item.name or item.category or "Other expense",
-            "other",
-            monthly,
-            payer=item.paid_by,
-        )
-        if line:
-            lines.append(line)
+        for amount, payer in _allocated_items(monthly, item):
+            line = _cost_line(
+                f"other_{index}_{payer}",
+                item.name or item.category or "Other expense",
+                "other",
+                amount,
+                payer=payer,
+            )
+            if line:
+                lines.append(line)
     return lines
 
 
@@ -306,12 +315,10 @@ def calculate_supplemental_expenses(
     for benefit in (health.general, health.dental, health.eye):
         if benefit is None:
             continue
-        total = benefit.monthly_amount + health.dependent_count * benefit.per_dependent_monthly
-        if benefit.paid_by == "shared":
-            employer = total * benefit.employer_percentage / 100
-            health_items.extend([(employer, "employer"), (total - employer, "employee")])
-        else:
-            health_items.append((total, benefit.paid_by))
+        health_items.extend(
+            (amount, payer)
+            for payer, amount in _health_shares(benefit, health.dependent_count)
+        )
     immigration_entries = applicable_immigration_entries(visa_type, immigration)
     immigration_items = [
         share
@@ -322,8 +329,12 @@ def calculate_supplemental_expenses(
         )
     ]
     additional_items = [
-        (_monthly_amount(item.amount, item.frequency, item.amortize_over_months), item.paid_by)
+        share
         for item in additional_expenses
+        for share in _allocated_items(
+            _monthly_amount(item.amount, item.frequency, item.amortize_over_months),
+            item,
+        )
     ]
     health_costs = _payer_breakdown(health_items)
     immigration_costs = _payer_breakdown(immigration_items)

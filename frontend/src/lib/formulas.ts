@@ -2,7 +2,8 @@ import type {
   CalculationMode,
   CalculatorFormValues,
   CostLine,
-  HealthBenefitInput,
+  HealthBenefitForm,
+  PayerSplitForm,
   MarginCalculateResponse,
   MarginMetrics,
   PaidBy,
@@ -108,7 +109,7 @@ function monthlyFromFrequency(
 }
 
 function healthTotal(
-  benefit: HealthBenefitInput,
+  benefit: HealthBenefitForm,
   dependentCount: number,
 ): number {
   return benefit.monthly_amount + dependentCount * benefit.per_dependent_monthly;
@@ -136,7 +137,7 @@ function immigrationItem(
 
 function payerShare(
   monthly: number,
-  item: TimedExpenseForm,
+  item: PayerSplitForm,
   payer: PaidBy,
 ): { amount: number; expression: string } {
   const payers = item.payers?.length ? item.payers : [item.paid_by];
@@ -648,10 +649,10 @@ export function costLineFormula(
           steps.push(
             `${money(benefit.monthly_amount, currency)} + ${form.dependent_count} × ${money(benefit.per_dependent_monthly, currency)} = ${money(total, currency)}`,
           );
-          if (benefit.paid_by === "shared") {
-            const share = payer === "employer" ? benefit.employer_percentage : 100 - benefit.employer_percentage;
+          const share = payerShare(total, benefit, payer);
+          if ((benefit.payers?.length ?? 1) > 1) {
             steps.push(
-              `${money(total, currency)} × ${percentLabel(share)} = ${money(line.monthly, currency)}`,
+              `${share.expression} = ${money(line.monthly, currency)}`,
             );
           } else {
             steps.push(`${payer} pays the full ${money(total, currency)}`);
@@ -716,6 +717,10 @@ export function costLineFormula(
             steps.push(
               `${money(item.amount, currency)} ÷ ${item.amortize_over_months || 1} = ${money(monthly, currency)}`,
             );
+          }
+          const share = payerShare(monthly, item, line.payer);
+          if ((item.payers?.length ?? 1) > 1) {
+            steps.push(`${share.expression} = ${money(line.monthly, currency)}`);
           }
         }
       } else {

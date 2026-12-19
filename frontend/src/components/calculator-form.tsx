@@ -20,7 +20,6 @@ import {
   IMMIGRATION_FIELD_LABELS,
   IMMIGRATION_FIELDS_BY_VISA,
   IMMIGRATION_PAYER_OPTIONS,
-  PAID_BY_OPTIONS,
   SUPPORTED_CURRENCIES,
   VISA_OPTIONS,
   SPONSORSHIP_STATUSES,
@@ -32,6 +31,7 @@ import {
   type CalculatorFormValues,
   type Frequency,
   type PaidBy,
+  type PayerSplitForm,
   type TimedExpenseForm,
 } from "@/lib/types";
 import { targetMarginFormula, type FormulaDetail } from "@/lib/formulas";
@@ -110,22 +110,6 @@ function YesNo({ label, value, onChange }: {
         <option value="yes">Yes</option>
       </select>
     </Field>
-  );
-}
-
-function PaidByField({
-  registration,
-}: {
-  registration: ReturnType<UseFormRegister<CalculatorFormValues>>;
-}) {
-  return (
-    <select className={selectClass} {...registration}>
-      {PAID_BY_OPTIONS.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
   );
 }
 
@@ -276,7 +260,7 @@ function ImmigrationPayerField({
   expense,
   onPayersChange,
 }: {
-  expense: TimedExpenseForm | undefined;
+  expense: PayerSplitForm | undefined;
   onPayersChange: (payers: PaidBy[]) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -357,9 +341,11 @@ function ImmigrationPayerField({
 
 function PaymentDistribution({
   expense,
+  amount,
   onPercentageChange,
 }: {
-  expense: TimedExpenseForm | undefined;
+  expense: (PayerSplitForm & { amount?: number }) | undefined;
+  amount?: number;
   onPercentageChange: (payer: PaidBy, percentage: number) => void;
 }) {
   const payers = expense?.payers?.length
@@ -373,7 +359,11 @@ function PaymentDistribution({
     employee: 0,
     client: 0,
   };
-  const amount = Number.isFinite(expense?.amount) ? expense!.amount : 0;
+  const splitAmount = Number.isFinite(amount)
+    ? amount!
+    : Number.isFinite(expense?.amount)
+      ? expense!.amount!
+      : 0;
   const message = payerAllocationMessage({ payers, payer_percentages: percentages });
   const total = payers.reduce(
     (sum, payer) => sum + (Number.isFinite(percentages[payer]) ? percentages[payer] : 0),
@@ -385,7 +375,7 @@ function PaymentDistribution({
       <p className="text-xs font-medium text-muted">Payment Distribution</p>
       {payers.map((payer) => {
         const percentage = percentages[payer] ?? 0;
-        const dollars = amount > 0 && percentage > 0 ? (amount * percentage) / 100 : 0;
+        const dollars = splitAmount > 0 && percentage > 0 ? (splitAmount * percentage) / 100 : 0;
         return (
           <div
             key={payer}
@@ -581,7 +571,7 @@ export function CalculatorForm({
   }, [handleSubmit, liveKey]);
 
   const fillRandomly = () => {
-    const values = randomFormValues();
+    const values = randomFormValues(getValues());
     reset(values);
     onSubmit(values, { ignoreTargetMargin: true });
   };
@@ -1113,18 +1103,24 @@ export function CalculatorForm({
                     <Input type="number" step="0.01" min="0" aria-label={`${label} per dependent`}
                       {...register(`health.${key}.per_dependent_monthly`, { valueAsNumber: true })} />
                   </Field>
-                  <Field label="Paid by">
-                    <select className={selectClass} aria-label={`${label} paid by`} {...register(`health.${key}.paid_by`)}>
-                      {PAID_BY_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                      <option value="shared">Employer + employee</option>
-                    </select>
+                  <Field label="Paid By">
+                    <ImmigrationPayerField
+                      expense={benefit}
+                      onPayersChange={(payers) => {
+                        setValue(`health.${key}.payers`, payers);
+                        if (payers[0]) {
+                          setValue(`health.${key}.paid_by`, payers[0]);
+                        }
+                      }}
+                    />
                   </Field>
-                  {benefit.paid_by === "shared" && (
-                    <Field label="Employer share (%)" hint="The employee pays the remainder.">
-                      <Input type="number" min="0" max="100" step="0.01" required
-                        {...register(`health.${key}.employer_percentage`, { valueAsNumber: true })} />
-                    </Field>
-                  )}
+                  <PaymentDistribution
+                    expense={benefit}
+                    amount={total}
+                    onPercentageChange={(payer, percentage) => {
+                      setValue(`health.${key}.payer_percentages.${payer}`, percentage);
+                    }}
+                  />
                 </div>
               </div>
             );
@@ -1226,9 +1222,21 @@ export function CalculatorForm({
                     `additional_expenses.${index}.amortize_over_months`,
                     { valueAsNumber: true },
                   )}
-                  paidByRegistration={register(
-                    `additional_expenses.${index}.paid_by`,
-                  )}
+                  allocation={{
+                    expense: extraExpenses?.[index],
+                    onPayersChange: (payers) => {
+                      setValue(`additional_expenses.${index}.payers`, payers);
+                      if (payers[0]) {
+                        setValue(`additional_expenses.${index}.paid_by`, payers[0]);
+                      }
+                    },
+                    onPercentageChange: (payer, percentage) => {
+                      setValue(
+                        `additional_expenses.${index}.payer_percentages.${payer}`,
+                        percentage,
+                      );
+                    },
+                  }}
                 />
               </div>
             );
@@ -1329,7 +1337,6 @@ function ImmigrationBlock({
   amountRegistration,
   frequencyRegistration,
   amortizeRegistration,
-  paidByRegistration,
   allocation,
 }: {
   label: string;
@@ -1337,7 +1344,6 @@ function ImmigrationBlock({
   amountRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   amortizeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
-  paidByRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
   allocation?: ImmigrationAllocation;
 }) {
   const amount = Number.isFinite(allocation?.expense?.amount)
@@ -1388,7 +1394,6 @@ function ImmigrationBlock({
             amountRegistration={amountRegistration}
             frequencyRegistration={frequencyRegistration}
             amortizeRegistration={amortizeRegistration}
-            paidByRegistration={paidByRegistration}
             allocation={allocation}
           />
         </div>
@@ -1408,14 +1413,12 @@ function ImmigrationFields({
   amountRegistration,
   frequencyRegistration,
   amortizeRegistration,
-  paidByRegistration,
   allocation,
 }: {
   frequency: Frequency | undefined;
   amountRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   amortizeRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
-  paidByRegistration?: ReturnType<UseFormRegister<CalculatorFormValues>>;
   allocation?: ImmigrationAllocation;
 }) {
   return (
@@ -1429,8 +1432,6 @@ function ImmigrationFields({
             expense={allocation.expense}
             onPayersChange={allocation.onPayersChange}
           />
-        ) : paidByRegistration ? (
-          <PaidByField registration={paidByRegistration} />
         ) : null}
       </Field>
       {allocation ? (

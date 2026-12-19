@@ -99,11 +99,38 @@ PaidBy = Literal["employer", "employee", "client"]
 Frequency = Literal["monthly", "annual", "one_time"]
 
 
+class PayerAllocation(BaseModel):
+    """One party's share of a split expense. Percentage is 0–100."""
+
+    payer: PaidBy
+    percentage: Annotated[float, Field(gt=0, le=100)]
+
+
+def _allocation_error(shares: list[PayerAllocation] | None) -> None:
+    """Single-payer requests omit allocations and keep paid_by at 100%."""
+    if shares is None:
+        return
+    if not shares:
+        raise ValueError("At least one payer is required.")
+    payers = [share.payer for share in shares]
+    if len(payers) != len(set(payers)):
+        raise ValueError("Each payer can only be selected once.")
+    total = sum(share.percentage for share in shares)
+    if abs(total - 100) > 0.01:
+        raise ValueError("Payment allocation must total 100%.")
+
+
 class HealthBenefitInput(BaseModel):
     monthly_amount: Annotated[float, Field(ge=0)] = 0.0
     per_dependent_monthly: Annotated[float, Field(ge=0)] = 0.0
     paid_by: Literal["employer", "employee", "client", "shared"] = "employer"
     employer_percentage: Annotated[float, Field(ge=0, le=100)] = 50.0
+    allocations: list[PayerAllocation] | None = None
+
+    @model_validator(mode="after")
+    def validate_allocations(self) -> "HealthBenefitInput":
+        _allocation_error(self.allocations)
+        return self
 
 
 class HealthInput(BaseModel):
@@ -134,13 +161,6 @@ class RetirementInput(BaseModel):
         return eligible * self.match_percentage / 100
 
 
-class PayerAllocation(BaseModel):
-    """One party's share of an immigration expense. Percentage is 0–100."""
-
-    payer: PaidBy
-    percentage: Annotated[float, Field(gt=0, le=100)]
-
-
 class ImmigrationExpenseInput(BaseModel):
     amount: Annotated[float, Field(ge=0)] = 0.0
     frequency: Frequency = "one_time"
@@ -151,18 +171,7 @@ class ImmigrationExpenseInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_allocations(self) -> "ImmigrationExpenseInput":
-        """Single-payer requests omit allocations and keep paid_by at 100%."""
-        shares = self.allocations
-        if shares is None:
-            return self
-        if not shares:
-            raise ValueError("At least one payer is required.")
-        payers = [share.payer for share in shares]
-        if len(payers) != len(set(payers)):
-            raise ValueError("Each payer can only be selected once.")
-        total = sum(share.percentage for share in shares)
-        if abs(total - 100) > 0.01:
-            raise ValueError("Payment allocation must total 100%.")
+        _allocation_error(self.allocations)
         return self
 
 
@@ -226,6 +235,12 @@ class AdditionalExpenseInput(BaseModel):
     frequency: Frequency
     amortize_over_months: Annotated[int | None, Field(gt=0)] = None
     paid_by: PaidBy = "employer"
+    allocations: list[PayerAllocation] | None = None
+
+    @model_validator(mode="after")
+    def validate_allocations(self) -> "AdditionalExpenseInput":
+        _allocation_error(self.allocations)
+        return self
 
 
 class PayrollRateInput(BaseModel):
