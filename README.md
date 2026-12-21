@@ -69,6 +69,12 @@ Choose **Salaried** and enter annual dollars (120000 for $120k), or **Hourly** a
 - **401(k)** shows employee deferrals separately from the employer match. For a 50% match on the first 6% of gross pay, an 8% deferral costs the employer 3% of pay. The fixed hourly retirement expense is separate.
 - **Who pays** shows monthly equivalents by payer. Only employer shares increase employment costs. Annual figures project the modeled month across 12 months, so use 12 months of amortization to include a one-time fee once in a one-year estimate.
 
+## Reset and copy
+
+**Reset** at the top restores the starting estimate and recalculates it. Saved company profiles and attorney schedules remain available in the browser.
+
+**Copy Money Ledger** beside **Fill Randomly** copies the displayed ledger in tab-separated columns for pasting into a spreadsheet. It includes the break-even rate, group totals, margin and any separate employee or client costs. If the browser blocks clipboard access, the calculator selects the text for manual copying.
+
 ## Formulas
 
 Open **Formulas** beside **Configure** in the Money ledger to see the formulas and results for the last successful calculation. Search by name, category or expression. Select **Show steps** to see how the numbers were calculated. In Employee Pay mode, switch between **Affordable offer** and **Full request** when both are available.

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { CalculatorForm } from "@/components/calculator-form";
+import { CopyLedgerButton } from "@/components/copy-ledger-button";
 import { ResultsPanel } from "@/components/results-panel";
 import { payrollOverrideFor } from "@/components/cost-rates-dialog";
 import { calculateMargin, fetchCalculationDefaults } from "@/lib/api";
@@ -34,7 +35,9 @@ function targetMarginFor(values: CalculatorFormValues): number | null {
 export function MarginCalculator() {
   const [result, setResult] = useState<MarginCalculateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState<"loading" | "applying" | "live" | null>(null);
+  const loading = pending === "loading";
+  const applying = pending === "applying";
   const [solvedValues, setSolvedValues] = useState<{
     rate?: number;
     salary?: number;
@@ -43,7 +46,6 @@ export function MarginCalculator() {
     margin?: number;
     nonce: number;
   } | null>(null);
-  const [applying, setApplying] = useState(false);
   const [scenario, setScenario] = useState<{
     form: CalculatorFormValues;
     payroll: PayrollRateOverride | null;
@@ -85,9 +87,11 @@ export function MarginCalculator() {
 
   const handleSubmit = useCallback(
     async (values: CalculatorFormValues, options?: SubmitOptions): Promise<string | null> => {
+      const requestId = ++requestIdRef.current;
       const keepVisible = Boolean(options?.live || options?.keepVisible || hasResultRef.current);
       const allocationError = immigrationAllocationError(values);
       if (allocationError) {
+        setPending(null);
         if (!keepVisible) setResult(null);
         setError(allocationError);
         return allocationError;
@@ -97,14 +101,13 @@ export function MarginCalculator() {
         target ??= values.target_margin_percentage;
         if (!Number.isFinite(target) || target < 0 || target >= 100) {
           const message = "Enter a target margin from 0% to less than 100%.";
+          setPending(null);
           setError(message);
           if (!keepVisible) setResult(null);
           return message;
         }
       }
-      const requestId = ++requestIdRef.current;
-      if (options?.keepVisible) setApplying(true);
-      else if (!keepVisible) setLoading(true);
+      setPending(options?.keepVisible ? "applying" : keepVisible ? "live" : "loading");
       setError(null);
       const payrollRates = Object.prototype.hasOwnProperty.call(options ?? {}, "payrollRates")
         ? options?.payrollRates ?? null
@@ -146,10 +149,7 @@ export function MarginCalculator() {
         setError(message);
         return message;
       } finally {
-        if (requestId === requestIdRef.current) {
-          setLoading(false);
-          setApplying(false);
-        }
+        if (requestId === requestIdRef.current) setPending(null);
       }
       return null;
     },
@@ -187,6 +187,13 @@ export function MarginCalculator() {
             }}
             onVisaType={handleVisaType}
             actionsContainer={actionsNode}
+            copyLedgerAction={
+              <CopyLedgerButton
+                result={result?.budget_offer ?? result}
+                payType={scenario?.form.pay_type}
+                disabled={pending !== null || !!error}
+              />
+            }
           />
         </div>
         <div className="min-w-0 pb-4 lg:min-h-0 lg:overflow-y-auto lg:pl-1">
@@ -205,7 +212,7 @@ export function MarginCalculator() {
       </div>
       <div
         ref={actionsRef}
-        className="sticky bottom-0 z-20 flex shrink-0 flex-wrap justify-stretch gap-3 border-t border-line bg-background py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-end"
+        className="sticky bottom-0 z-20 flex shrink-0 flex-wrap gap-2 border-t border-line bg-background py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-end sm:gap-3"
       />
     </div>
   );

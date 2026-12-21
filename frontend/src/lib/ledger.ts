@@ -1,4 +1,5 @@
-import type { CostLine, MarginMetrics, SupplementalExpenseBreakdown } from "@/lib/types";
+import type { CostLine, MarginMetrics, PayType, SupplementalExpenseBreakdown } from "@/lib/types";
+import { formatCurrency, formatPercent } from "@/lib/utils";
 
 export const COST_GROUPS: { key: string; label: string }[] = [
   { key: "immigration", label: "Immigration" },
@@ -56,4 +57,69 @@ export function ledgerLines(result: MarginMetrics): CostLine[] {
       hourly: hours > 0 ? monthly / hours : null,
     }];
   });
+}
+
+export function ledgerBreakdown(result: MarginMetrics, payType: PayType) {
+  const lines = ledgerLines(result);
+  const employer = lines.filter((line) => line.payer === "employer");
+  const groups = COST_GROUPS.flatMap(({ key, label }) => {
+    const items = employer.filter((line) => line.group === key);
+    if (!items.length) return [];
+    return [{ key, label, lines: items, monthly: items.reduce((sum, line) => sum + line.monthly, 0) }];
+  });
+  const outsideLines = lines.filter((line) => line.payer !== "employer").map((line) => ({
+    ...line,
+    label: `${line.label} · ${line.payer === "employee" ? "Employee" : "Client"}`,
+  }));
+  return {
+    groups,
+    outsideLines,
+    hours: result.monthly_billable_hours,
+    employerMonthly: employer.reduce((sum, line) => sum + line.monthly, 0),
+    payLabel: payType === "hourly" ? "Hourly pay" : "Standard hourly equivalent",
+    profitLabel: result.monthly.profit < 0 ? "Loss" : "Profit",
+  };
+}
+
+export function ledgerText(result: MarginMetrics, payType: PayType): string {
+  const { groups, outsideLines, hours, employerMonthly, payLabel, profitLabel } = ledgerBreakdown(result, payType);
+  const { hourly, monthly, annual } = result;
+  const money = (value: number | null) => formatCurrency(value, result.currency || "USD");
+  const headings = ["Item", "Hourly", "Monthly", "Annual"];
+  const rows = [
+    ["Money ledger"],
+    ["Break-even rate", `${money(result.break_even.hourly_billing_rate)}/hr`],
+    [],
+    headings,
+    ["Income"],
+    ["Client billing", money(result.bill_rate), money(monthly.revenue), money(annual.revenue)],
+  ];
+  function addLine(line: CostLine) {
+    // Keep user-entered labels in one text cell when pasted into a spreadsheet.
+    const label = line.label.replace(/[\t\r\n]+/g, " ").trim().replace(/^[=+@\-"]/, "'$&");
+    rows.push([label, money(line.hourly), money(line.monthly), money(line.annual)]);
+  }
+  function addTotal(label: string, amount: number) {
+    rows.push([label, money(hours > 0 ? amount / hours : null), money(amount), money(amount * 12)]);
+  }
+  for (const group of groups) {
+    rows.push([group.label]);
+    group.lines.forEach(addLine);
+    if (group.lines.length > 1) addTotal(`${group.label} total`, group.monthly);
+  }
+  addTotal("Employer costs", employerMonthly);
+  rows.push(
+    ["Pay"],
+    ["Gross pay", money(hourly.effective_pay_cost), money(monthly.gross_pay), money(annual.gross_pay)],
+    [payLabel, money(hourly.standard_pay_cost), money(monthly.gross_pay), money(annual.gross_pay)],
+    ["Result"],
+    ["Total company cost", money(hourly.total_cost), money(monthly.total_cost), money(annual.total_cost)],
+    [profitLabel, money(hourly.profit), money(monthly.profit), money(annual.profit)],
+    ["Margin", "", formatPercent(monthly.margin_percentage)],
+  );
+  if (outsideLines.length) {
+    rows.push([], ["Paid by the employee or client"], headings);
+    outsideLines.forEach(addLine);
+  }
+  return rows.map((row) => row.join("\t")).join("\n");
 }

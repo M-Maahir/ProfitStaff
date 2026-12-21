@@ -11,3 +11,8 @@ Before profit margin: $56.46/hr · $108,399.12/yr
 Profit margin: $13.53/hr · $25,973.48/yr
 After profit margin: $42.93/hr · $82,425.60/yr
 Hourly pay rate: $42.93/hr · $82,425.60/yr
+
+
+Money ledger
+Break-even rate	$83.75/hr
+

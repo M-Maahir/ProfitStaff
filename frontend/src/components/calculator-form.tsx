@@ -56,6 +56,7 @@ interface CalculatorFormProps {
   onRegisterRates?: (editor: RateEditor) => void;
   onVisaType?: (visaType: CalculatorFormValues["visa_type"]) => void;
   actionsContainer?: HTMLElement | null;
+  copyLedgerAction: React.ReactNode;
 }
 
 const selectClass =
@@ -414,6 +415,7 @@ export function CalculatorForm({
   onRegisterRates,
   onVisaType,
   actionsContainer,
+  copyLedgerAction,
 }: CalculatorFormProps) {
   const { register, handleSubmit, watch, setValue, reset, control, getValues } =
     useForm<CalculatorFormValues>({
@@ -1348,16 +1350,17 @@ export function CalculatorForm({
             <Button
               type="button"
               variant="outline"
-              className="h-10 min-w-0 flex-1 border-primary bg-surface text-primary hover:bg-selected sm:w-[145px] sm:flex-none"
+              className="h-10 min-w-0 flex-1 border-primary bg-surface px-2 text-primary hover:bg-selected sm:w-[145px] sm:flex-none"
               disabled={loading}
               onClick={fillRandomly}
             >
               Fill Randomly
             </Button>
+            {copyLedgerAction}
             <Button
               type="submit"
               form="margin-form"
-              className="h-10 min-w-0 flex-1 sm:w-[180px] sm:flex-none"
+              className="h-10 min-w-0 basis-full sm:w-[180px] sm:basis-auto"
               disabled={loading}
             >
               {loading ? "Calculating…" : calculationMode === "employee_pay"

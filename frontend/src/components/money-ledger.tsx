@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { FormulaLabel } from "@/components/formula-hint";
-import { COST_GROUPS, ledgerLines } from "@/lib/ledger";
+import { ledgerBreakdown } from "@/lib/ledger";
 import {
   billingLineFormula,
   breakEvenFormula,
@@ -91,14 +91,7 @@ export function MoneyLedger({
   formulas,
   actions,
 }: MoneyLedgerProps) {
-  const hours = result.monthly_billable_hours || (
-    result.bill_rate > 0 ? result.monthly.revenue / result.bill_rate : 0
-  );
-  const lines = ledgerLines(result);
-  const employerLines = lines.filter((line) => line.payer === "employer");
-  const outsideLines = lines.filter((line) => line.payer !== "employer");
-  const employerMonthly = employerLines.reduce((sum, line) => sum + line.monthly, 0);
-  const payLabel = payType === "hourly" ? "Hourly pay" : "Annual salary";
+  const { hours, groups, outsideLines, employerMonthly, payLabel, profitLabel } = ledgerBreakdown(result, payType);
 
   return (
     <div className="space-y-3">
@@ -163,22 +156,10 @@ export function MoneyLedger({
               formula={billingLineFormula(formulas)}
             />
 
-            {COST_GROUPS.map((group) => {
-              const groupLines = employerLines.filter((line) => line.group === group.key);
-              if (groupLines.length === 0) return null;
-              const monthly = groupLines.reduce((sum, line) => sum + line.monthly, 0);
-              return (
-                <GroupBlock
-                  key={group.key}
-                  label={group.label}
-                  lines={groupLines}
-                  monthly={monthly}
-                  hours={hours}
-                  currency={currency}
-                  formulas={formulas}
-                />
-              );
-            })}
+            {groups.map(({ key, label, lines, monthly }) => (
+              <GroupBlock key={key} label={label} lines={lines} monthly={monthly}
+                hours={hours} currency={currency} formulas={formulas} />
+            ))}
 
             <LedgerRow
               label="Employer costs"
@@ -199,27 +180,15 @@ export function MoneyLedger({
               currency={currency}
               formula={grossPayFormula(formulas)}
             />
-            {payType === "hourly" ? (
-              <LedgerRow
-                label={payLabel}
-                hourly={result.hourly.standard_pay_cost}
-                monthly={result.monthly.gross_pay}
-                annual={result.annual.gross_pay}
-                currency={currency}
-                muted
-                formula={grossPayFormula(formulas)}
-              />
-            ) : (
-              <LedgerRow
-                label="Standard hourly equivalent"
-                hourly={result.hourly.standard_pay_cost}
-                monthly={result.monthly.gross_pay}
-                annual={result.annual.gross_pay}
-                currency={currency}
-                muted
-                formula={hourlyEquivalentFormula(formulas)}
-              />
-            )}
+            <LedgerRow
+              label={payLabel}
+              hourly={result.hourly.standard_pay_cost}
+              monthly={result.monthly.gross_pay}
+              annual={result.annual.gross_pay}
+              currency={currency}
+              muted
+              formula={payType === "hourly" ? grossPayFormula(formulas) : hourlyEquivalentFormula(formulas)}
+            />
 
             <SectionHeader label="Result" />
             <LedgerRow
@@ -232,7 +201,7 @@ export function MoneyLedger({
               formula={totalCostFormula(formulas)}
             />
             <LedgerRow
-              label={result.monthly.profit < 0 ? "Loss" : "Profit"}
+              label={profitLabel}
               hourly={result.hourly.profit}
               monthly={result.monthly.profit}
               annual={result.annual.profit}
@@ -280,7 +249,7 @@ export function MoneyLedger({
               {outsideLines.map((line) => (
                 <LedgerRow
                   key={`${line.key}-${line.payer}`}
-                  label={`${line.label} · ${line.payer === "employee" ? "Employee" : "Client"}`}
+                  label={line.label}
                   hourly={line.hourly}
                   monthly={line.monthly}
                   annual={line.annual}
