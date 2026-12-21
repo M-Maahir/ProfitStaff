@@ -74,43 +74,69 @@ export const IMMIGRATION_FIELD_LABELS: Record<ImmigrationFieldKey, string> = {
   h1_transfer_ead_attorney: "H-4 EAD Attorney Fees",
 };
 
-export const IMMIGRATION_FIELDS_BY_VISA: Record<
-  VisaType,
-  {
-    fields: ImmigrationFieldKey[];
-    additionalH4s: boolean;
-    additionalH4Key?: "h1_transfer_additional_h4s";
-    premiumField?: ImmigrationFieldKey;
-  }
-> = {
+interface H4Filing {
+  label: string;
+  enabled: "h1b_h4_enabled" | "h1_transfer_h4_enabled" | "h4_ead_enabled";
+  children: "h4_children" | "h1_transfer_h4_children" | "h4_ead_children";
+  additional: "additional_h4s" | "h1_transfer_additional_h4s" | "h4_ead_additional_h4s";
+  filing: "h4" | "h1_transfer_h4";
+  attorney: "h4_attorney" | "h1_transfer_h4_attorney";
+  ead: ImmigrationFieldKey[];
+}
+
+export const IMMIGRATION_FIELDS_BY_VISA: Record<VisaType, {
+  fields: ImmigrationFieldKey[];
+  premiumField?: ImmigrationFieldKey;
+  h4?: H4Filing;
+}> = {
   H1B: {
-    fields: ["h1b_filing", "h1b_attorney", "h4", "h4_attorney"],
+    fields: ["h1b_filing", "h1b_attorney"],
     premiumField: "h1b_premium",
-    additionalH4s: true,
+    h4: {
+      label: "Include H-4 with H-1B filing?",
+      enabled: "h1b_h4_enabled", children: "h4_children", additional: "additional_h4s",
+      filing: "h4", attorney: "h4_attorney", ead: [],
+    },
   },
   "H1 Transfer": {
-    fields: [
-      "h1_transfer_filing",
-      "h1_transfer_attorney",
-      "h1_transfer_h4",
-      "h1_transfer_h4_attorney",
-      "h1_transfer_ead",
-      "h1_transfer_ead_attorney",
-    ],
-    additionalH4s: true,
-    additionalH4Key: "h1_transfer_additional_h4s",
+    fields: ["h1_transfer_filing", "h1_transfer_attorney"],
     premiumField: "h1_transfer_premium",
+    h4: {
+      label: "Include H-4 with H-1B transfer?",
+      enabled: "h1_transfer_h4_enabled", children: "h1_transfer_h4_children",
+      additional: "h1_transfer_additional_h4s",
+      filing: "h1_transfer_h4", attorney: "h1_transfer_h4_attorney",
+      ead: ["h1_transfer_ead", "h1_transfer_ead_attorney"],
+    },
   },
-  OPT: { fields: ["opt"], additionalH4s: false },
-  "STEM OPT": { fields: ["stem_opt"], additionalH4s: false },
-  CPT: { fields: [], additionalH4s: false },
-  "H4 EAD": { fields: ["h4", "h4_attorney", "ead", "ead_attorney"], additionalH4s: false },
-  TN: { fields: ["tn"], additionalH4s: false },
-  "US Citizen": { fields: [], additionalH4s: false },
-  "Green Card": { fields: [], additionalH4s: false },
-  "1099": { fields: [], additionalH4s: false },
-  C2C: { fields: [], additionalH4s: false },
+  "H4 EAD": {
+    fields: [],
+    h4: {
+      label: "Include H-4 filing and EAD fees?",
+      enabled: "h4_ead_enabled", children: "h4_ead_children", additional: "h4_ead_additional_h4s",
+      filing: "h4", attorney: "h4_attorney", ead: ["ead", "ead_attorney"],
+    },
+  },
+  OPT: { fields: ["opt"] },
+  "STEM OPT": { fields: ["stem_opt"] },
+  CPT: { fields: [] },
+  TN: { fields: ["tn"] },
+  "US Citizen": { fields: [] },
+  "Green Card": { fields: [] },
+  "1099": { fields: [] },
+  C2C: { fields: [] },
 };
+
+// Each filing keeps its own draft even when the API uses the same fee key.
+export function feeFormKey(visa: VisaType, key: ImmigrationFieldKey) {
+  if (visa === "H4 EAD") {
+    if (key === "h4") return "h4_ead_filing";
+    if (key === "h4_attorney") return "h4_ead_attorney";
+    if (key === "h4_per_child") return "h4_ead_per_child";
+  }
+  if (visa === "H1 Transfer" && key === "h4_per_child") return "h1_transfer_h4_per_child";
+  return key;
+}
 
 export const SUPPORTED_CURRENCIES = ["USD"] as const;
 
@@ -204,23 +230,43 @@ export interface PayrollRateOverride {
   suta_per_hour: number;
 }
 
+export type CompanySize = "small" | "medium" | "large";
+export type CompanyTab = CompanySize | "custom";
+
 export interface CalculationDefaults {
   visa_payroll_rates: Record<string, PayrollRateOverride>;
+  company_size_profiles: Record<CompanySize, {
+    employee_range: string;
+    admin_per_hour: number;
+    workers_comp_per_hour: number;
+    medical_monthly: number;
+    match_limit_percentage: number;
+  }>;
 }
 
-export interface CostRateDraft {
+export interface CompanyRates {
+  adminPerHour: number;
+  workersCompPerHour: number;
+  medicalMonthly: number;
+  matchLimitPercent: number;
+}
+
+export interface CostRateDraft extends CompanyRates {
   ficaPercent: number;
   futaPerHour: number;
   sutaPerHour: number;
   monthlyInsurance: number;
-  workersCompPerHour: number;
   ptoPerHour: number;
   retirementPerHour: number;
-  adminPerHour: number;
   visaExpensePerHour: number;
   recruiterPercent: number;
   salesPercent: number;
   vmsPercent: number;
+}
+
+export interface RateEditor {
+  read: () => CalculatorFormValues;
+  stage: (draft: CostRateDraft) => { values: CalculatorFormValues; commit: () => void };
 }
 
 export interface MarginCalculateRequest {
@@ -423,7 +469,12 @@ export interface CalculatorFormValues {
   target_margin_percentage: number;
   h1b_premium_enabled: "yes" | "no";
   h1_transfer_premium_enabled: "yes" | "no";
+  h1b_h4_enabled: boolean;
+  h1_transfer_h4_enabled: boolean;
+  h4_ead_enabled: boolean;
   h4_children: number;
+  h1_transfer_h4_children: number;
+  h4_ead_children: number;
   green_card_enabled: boolean;
   attorney_state: string;
   attorney_fees_by_state: Record<string, AttorneySchedule>;
@@ -450,7 +501,12 @@ export interface CalculatorFormValues {
     h4: TimedExpenseForm;
     h4_per_child: TimedExpenseForm;
     h4_attorney: TimedExpenseForm;
+    h4_ead_filing: TimedExpenseForm;
+    h4_ead_attorney: TimedExpenseForm;
+    h4_ead_per_child: TimedExpenseForm;
+    h1_transfer_h4_per_child: TimedExpenseForm;
     additional_h4s: AdditionalH4Form[];
+    h4_ead_additional_h4s: AdditionalH4Form[];
     h1_transfer_additional_h4s: AdditionalH4Form[];
     ead: TimedExpenseForm;
     ead_attorney: TimedExpenseForm;
@@ -513,7 +569,12 @@ function emptyImmigrationForm(): CalculatorFormValues["immigration"] {
     h4: emptyTimedExpense({ amortize_over_months: 12 }),
     h4_per_child: emptyTimedExpense({ amortize_over_months: 12 }),
     h4_attorney: emptyTimedExpense({ amortize_over_months: 12 }),
+    h4_ead_filing: emptyTimedExpense({ amortize_over_months: 12 }),
+    h4_ead_attorney: emptyTimedExpense({ amortize_over_months: 12 }),
+    h4_ead_per_child: emptyTimedExpense({ amortize_over_months: 12 }),
+    h1_transfer_h4_per_child: emptyTimedExpense({ amortize_over_months: 12 }),
     additional_h4s: [],
+    h4_ead_additional_h4s: [],
     h1_transfer_additional_h4s: [],
     ead: emptyTimedExpense({ amortize_over_months: 12 }),
     ead_attorney: emptyTimedExpense({ amortize_over_months: 12, paid_by: "employee" }),
@@ -555,7 +616,12 @@ export function createDefaultFormValues(): CalculatorFormValues {
     target_margin_percentage: 0,
     h1b_premium_enabled: "no",
     h1_transfer_premium_enabled: "no",
+    h1b_h4_enabled: false,
+    h1_transfer_h4_enabled: false,
+    h4_ead_enabled: false,
     h4_children: 0,
+    h1_transfer_h4_children: 0,
+    h4_ead_children: 0,
     green_card_enabled: false,
     attorney_state: "",
     attorney_fees_by_state: {},
@@ -627,15 +693,15 @@ export function randomFormValues(
   const calculation_mode = current.calculation_mode;
   const visa_type = pickRandom(VISA_OPTIONS);
   const applicableImmigration = IMMIGRATION_FIELDS_BY_VISA[visa_type];
+  const h4 = Math.random() < 0.5 ? applicableImmigration.h4 : undefined;
   const monthly_billable_hours = pickRandom([120, 140, 152, 160, 168, 176]);
   const bill_rate = randomInRange(85, 185, 0);
-  const extraH4Count = applicableImmigration.additionalH4s
-    ? pickRandom([0, 0, 1])
-    : 0;
   const extraExpenseCount = pickRandom([0, 1, 2]);
   const immigration = emptyImmigrationForm();
-  for (const key of applicableImmigration.fields) {
-    immigration[key] = randomTimedExpense({
+  const fields = [...applicableImmigration.fields];
+  if (h4) fields.push(h4.filing, h4.attorney, ...h4.ead);
+  for (const key of fields) {
+    immigration[feeFormKey(visa_type, key)] = randomTimedExpense({
       frequency: "one_time",
       amortize_over_months: key === "perm" || key === "i140" ? 36 : 12,
       paid_by:
@@ -651,8 +717,8 @@ export function randomFormValues(
       paid_by: "employer",
     });
   }
-  if (applicableImmigration.additionalH4s) {
-    const dependentRows = Array.from({ length: extraH4Count }, (_, index) => ({
+  if (h4) {
+    immigration[h4.additional] = Array.from({ length: pickRandom([0, 0, 1]) }, (_, index) => ({
       ...randomTimedExpense({
         amount: 470,
         frequency: "one_time",
@@ -660,14 +726,10 @@ export function randomFormValues(
       }),
       label: `Dependent ${index + 1}`,
     }));
-    if (applicableImmigration.additionalH4Key) {
-      immigration[applicableImmigration.additionalH4Key] = dependentRows;
-    } else {
-      immigration.additional_h4s = dependentRows;
-    }
   }
 
   const defaults = createDefaultFormValues();
+  if (h4) defaults[h4.enabled] = true;
   return {
     ...defaults,
     calculation_mode,
@@ -764,22 +826,26 @@ function toHealthBenefit(benefit: HealthBenefitForm): HealthBenefitInput | null 
 
 function activeImmigrationFields(values: CalculatorFormValues) {
   const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
+  const h4 = applicable.h4 && values[applicable.h4.enabled] ? applicable.h4 : undefined;
   const fields = [...applicable.fields];
   const premium = values.visa_type === "H1B"
     ? values.h1b_premium_enabled : values.h1_transfer_premium_enabled;
   if (applicable.premiumField && premium === "yes") fields.push(applicable.premiumField);
-  if (applicable.additionalH4s && values.h4_children > 0) fields.push("h4_per_child");
+  if (h4) {
+    fields.push(h4.filing, h4.attorney, ...h4.ead);
+    if (values[h4.children] > 0) fields.push("h4_per_child");
+  }
   if (values.green_card_enabled && SPONSORSHIP_STATUSES.includes(values.visa_type)) {
     fields.push("perm", "i140");
   }
-  return fields;
+  return { fields, h4, premiumField: applicable.premiumField };
 }
 
 function toImmigrationPayload(
   values: CalculatorFormValues,
 ): MarginCalculateRequest["immigration"] {
-  const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
-  const fields = activeImmigrationFields(values);
+  const applicable = activeImmigrationFields(values);
+  const { fields } = applicable;
   const immigration: MarginCalculateRequest["immigration"] = {
     additional_h4s: [],
     green_card_enabled: fields.includes("perm"),
@@ -790,13 +856,15 @@ function toImmigrationPayload(
     immigration.attorney_fees_by_state = { [state]: values.attorney_fees_by_state[state] };
   }
   for (const key of fields) {
-    immigration[key] = toImmigrationExpense(values.immigration[key]);
+    immigration[key] = toImmigrationExpense(values.immigration[feeFormKey(values.visa_type, key)]);
   }
-  if (applicable.additionalH4s) {
-    immigration.h4_children = finiteNumber(values.h4_children);
-    immigration.premium_enabled = !!applicable.premiumField && fields.includes(applicable.premiumField);
-    const listKey = applicable.additionalH4Key ?? "additional_h4s";
-    immigration[listKey] = values.immigration[listKey].flatMap((item) => {
+  if (applicable.premiumField) {
+    immigration.premium_enabled = fields.includes(applicable.premiumField);
+  }
+  if (applicable.h4) {
+    immigration.h4_children = finiteNumber(values[applicable.h4.children]);
+    const listKey = values.visa_type === "H1 Transfer" ? "h1_transfer_additional_h4s" : "additional_h4s";
+    immigration[listKey] = values.immigration[applicable.h4.additional].flatMap((item) => {
       const mapped = toImmigrationExpense(item, item.label.trim() || undefined);
       return mapped ? [mapped] : [];
     });
@@ -826,11 +894,10 @@ export function payerAllocationMessage(
 export function immigrationAllocationError(
   values: CalculatorFormValues,
 ): string | null {
-  const applicable = IMMIGRATION_FIELDS_BY_VISA[values.visa_type];
-  const items = activeImmigrationFields(values).map((key) => values.immigration[key]);
-  if (applicable.additionalH4s) {
-    const listKey = applicable.additionalH4Key ?? "additional_h4s";
-    items.push(...values.immigration[listKey]);
+  const applicable = activeImmigrationFields(values);
+  const items = applicable.fields.map((key) => values.immigration[feeFormKey(values.visa_type, key)]);
+  if (applicable.h4) {
+    items.push(...values.immigration[applicable.h4.additional]);
   }
   for (const item of items) {
     if (item.amount < 0 || (item.frequency === "one_time" && item.amortize_over_months < 0)) {

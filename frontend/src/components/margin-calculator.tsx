@@ -9,29 +9,14 @@ import { calculateMargin, fetchCalculationDefaults } from "@/lib/api";
 import {
   immigrationAllocationError,
   toApiRequest,
-  type CalculationMode,
+  type CalculationDefaults,
   type CalculatorFormValues,
   type CostRateDraft,
   type MarginCalculateResponse,
-  type PayType,
   type PayrollRateOverride,
+  type RateEditor,
   type VisaType,
 } from "@/lib/types";
-
-type RateEditor = {
-  read: () => CalculatorFormValues;
-  writeExpenses: (draft: {
-    monthlyInsurance: number;
-    workersCompPerHour: number;
-    ptoPerHour: number;
-    retirementPerHour: number;
-    adminPerHour: number;
-    visaExpensePerHour: number;
-    recruiterPercent: number;
-    salesPercent: number;
-    vmsPercent: number;
-  }) => CalculatorFormValues;
-};
 
 type SubmitOptions = {
   ignoreTargetMargin?: boolean;
@@ -60,10 +45,11 @@ export function MarginCalculator() {
   } | null>(null);
   const [applying, setApplying] = useState(false);
   const [scenario, setScenario] = useState<{
-    mode: CalculationMode;
-    payType: PayType;
-  }>({ mode: "both", payType: "hourly" });
-  const [visaRates, setVisaRates] = useState<Record<string, PayrollRateOverride> | null>(null);
+    form: CalculatorFormValues;
+    payroll: PayrollRateOverride | null;
+    solvedRate: boolean;
+  } | null>(null);
+  const [defaults, setDefaults] = useState<CalculationDefaults | null>(null);
   const rateEditorRef = useRef<RateEditor | null>(null);
   const payrollRef = useRef<PayrollRateOverride | null>(null);
   const visaRef = useRef<VisaType | null>(null);
@@ -80,10 +66,10 @@ export function MarginCalculator() {
     let active = true;
     fetchCalculationDefaults()
       .then((defaults) => {
-        if (active) setVisaRates(defaults.visa_payroll_rates);
+        if (active) setDefaults(defaults);
       })
       .catch(() => {
-        if (active) setVisaRates(null);
+        if (active) setDefaults(null);
       });
     return () => {
       active = false;
@@ -123,11 +109,12 @@ export function MarginCalculator() {
       const payrollRates = Object.prototype.hasOwnProperty.call(options ?? {}, "payrollRates")
         ? options?.payrollRates ?? null
         : payrollRef.current;
-      payrollRef.current = payrollRates;
       try {
-        const data = await calculateMargin(toApiRequest(values, target, payrollRates));
-        if (requestId !== requestIdRef.current) return null;
-        setScenario({ mode: values.calculation_mode, payType: values.pay_type });
+        const form = structuredClone(values);
+        const data = await calculateMargin(toApiRequest(form, target, payrollRates));
+        if (requestId !== requestIdRef.current) return "Estimate changed. Apply the rates again.";
+        payrollRef.current = payrollRates;
+        setScenario({ form, payroll: payrollRates, solvedRate: target != null && form.calculation_mode === "both" });
         setResult(data);
         hasResultRef.current = true;
         if (values.calculation_mode === "both" && target == null) {
@@ -150,7 +137,7 @@ export function MarginCalculator() {
           }));
         }
       } catch (err) {
-        if (requestId !== requestIdRef.current) return null;
+        if (requestId !== requestIdRef.current) return "Estimate changed. Apply the rates again.";
         if (!keepVisible) {
           setResult(null);
           hasResultRef.current = false;
@@ -173,26 +160,18 @@ export function MarginCalculator() {
     async (draft: CostRateDraft) => {
       const editor = rateEditorRef.current;
       const visa = editor?.read().visa_type;
-      const table = visa && visaRates ? visaRates[visa] : undefined;
+      const table = visa && defaults?.visa_payroll_rates[visa];
       if (!editor || !table) return "Payroll rates could not be loaded.";
-      const values = editor.writeExpenses({
-        monthlyInsurance: draft.monthlyInsurance,
-        workersCompPerHour: draft.workersCompPerHour,
-        ptoPerHour: draft.ptoPerHour,
-        retirementPerHour: draft.retirementPerHour,
-        adminPerHour: draft.adminPerHour,
-        visaExpensePerHour: draft.visaExpensePerHour,
-        recruiterPercent: draft.recruiterPercent,
-        salesPercent: draft.salesPercent,
-        vmsPercent: draft.vmsPercent,
-      });
-      return handleSubmit(values, {
+      const { values, commit } = editor.stage(draft);
+      const error = await handleSubmit(values, {
         keepVisible: true,
-        ignoreTargetMargin: true,
+        ignoreTargetMargin: values.calculation_mode === "both",
         payrollRates: payrollOverrideFor(draft, table),
       });
+      if (!error) commit();
+      return error;
     },
-    [handleSubmit, visaRates],
+    [handleSubmit, defaults],
   );
 
   return (
@@ -216,9 +195,8 @@ export function MarginCalculator() {
             error={error}
             loading={loading}
             applying={applying}
-            calculationMode={scenario.mode}
-            payType={scenario.payType}
-            visaRates={visaRates}
+            scenario={scenario}
+            defaults={defaults}
             readForm={() => rateEditorRef.current?.read() ?? null}
             readPayroll={() => payrollRef.current}
             onApplyCostRates={applyCostRates}

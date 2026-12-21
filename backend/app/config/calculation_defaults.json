@@ -4,6 +4,29 @@
     "USD"
   ],
   "standard_annual_hours": 2080,
+  "company_size_profiles": {
+    "small": {
+      "employee_range": "1–50",
+      "admin_per_hour": 1.50,
+      "workers_comp_per_hour": 0.50,
+      "medical_monthly": 850,
+      "match_limit_percentage": 2
+    },
+    "medium": {
+      "employee_range": "51–250",
+      "admin_per_hour": 0.75,
+      "workers_comp_per_hour": 0.40,
+      "medical_monthly": 750,
+      "match_limit_percentage": 3
+    },
+    "large": {
+      "employee_range": "251+",
+      "admin_per_hour": 0.50,
+      "workers_comp_per_hour": 0.35,
+      "medical_monthly": 700,
+      "match_limit_percentage": 5
+    }
+  },
   "visa_payroll_rates": {
     "US Citizen": {
       "fica_rate": 0.0765,

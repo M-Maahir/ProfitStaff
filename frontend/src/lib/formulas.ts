@@ -11,6 +11,7 @@ import type {
   PayrollRateOverride,
   TimedExpenseForm,
 } from "@/lib/types";
+import { feeFormKey, IMMIGRATION_FIELDS_BY_VISA } from "@/lib/types";
 import { formatCurrency, formatPercent } from "@/lib/utils";
 
 export interface FormulaDetail {
@@ -22,6 +23,7 @@ export interface FormulaDetail {
 }
 
 export interface FormulaContext {
+  solvedRate: boolean;
   result: MarginMetrics;
   quote: MarginCalculateResponse;
   form: CalculatorFormValues | null;
@@ -46,14 +48,12 @@ function precise(value: number, digits = 4): string {
 }
 
 function rateMoney(value: number, currency: string, digits?: number): string {
-  const resolvedDigits =
-    digits ?? (Math.abs(value) > 0 && Math.abs(value) < 0.01 ? 4 : 2);
   try {
     return new Intl.NumberFormat("en-US", {
       style: "currency",
       currency,
-      minimumFractionDigits: resolvedDigits,
-      maximumFractionDigits: resolvedDigits,
+      minimumFractionDigits: digits ?? 2,
+      maximumFractionDigits: digits ?? 6,
     }).format(value);
   } catch {
     return money(value, "USD");
@@ -98,16 +98,6 @@ function employerMatchRate(form: CalculatorFormValues | null): number {
   return eligible * (form.retirement.match_percentage / 100);
 }
 
-function monthlyFromFrequency(
-  amount: number,
-  frequency: string,
-  amortizeOverMonths: number,
-): number {
-  if (frequency === "monthly") return amount;
-  if (frequency === "annual") return amount / 12;
-  return amount / (amortizeOverMonths || 1);
-}
-
 function healthTotal(
   benefit: HealthBenefitForm,
   dependentCount: number,
@@ -120,17 +110,19 @@ function immigrationItem(
   key: string,
 ): TimedExpenseForm | null {
   const immigration = form.immigration;
+  if (key === "h4" || key === "h4_attorney" || key === "h4_per_child") {
+    return immigration[feeFormKey(form.visa_type, key)];
+  }
   if (key in immigration) {
     const value = immigration[key as keyof typeof immigration];
     if (value && !Array.isArray(value) && typeof value === "object") {
       return value as TimedExpenseForm;
     }
   }
-  const additional = /^additional_h4_(\d+)$/.exec(key);
-  if (additional) return immigration.additional_h4s[Number(additional[1])] ?? null;
-  const transfer = /^h1_transfer_additional_h4_(\d+)$/.exec(key);
-  if (transfer) {
-    return immigration.h1_transfer_additional_h4s[Number(transfer[1])] ?? null;
+  const additional = /^(?:h1_transfer_)?additional_h4_(\d+)$/.exec(key);
+  const h4 = IMMIGRATION_FIELDS_BY_VISA[form.visa_type].h4;
+  if (additional && h4) {
+    return immigration[h4.additional].filter((row) => row.amount > 0)[Number(additional[1])] ?? null;
   }
   return null;
 }
@@ -161,7 +153,7 @@ export function revenueFormula(ctx: FormulaContext): FormulaDetail {
     title: "Revenue",
     expression: "Bill rate × monthly billable hours",
     steps: [
-      `${money(result.bill_rate, currency)} × ${hoursLabel(hours)} = ${money(result.monthly.revenue, currency)}`,
+      `${rateMoney(result.bill_rate, currency)} × ${hoursLabel(hours)} = ${money(result.monthly.revenue, currency)}`,
       `Annual = monthly × 12 = ${money(result.annual.revenue, currency)}`,
     ],
     result: money(result.monthly.revenue, currency),
@@ -172,7 +164,7 @@ export function totalCostFormula(ctx: FormulaContext): FormulaDetail {
   const { result, currency } = ctx;
   return {
     title: "Total cost",
-    expression: "Gross pay + employer expenses + financing",
+    expression: "Gross pay + employer expenses including financing",
     steps: [
       `${money(result.monthly.gross_pay, currency)} + ${money(result.monthly.additional_expenses, currency)} = ${money(result.monthly.total_cost, currency)}`,
       `Annual = monthly × 12 = ${money(result.annual.total_cost, currency)}`,
@@ -200,9 +192,9 @@ export function marginFormula(ctx: FormulaContext): FormulaDetail {
   return {
     title: "Margin",
     expression: "Profit ÷ revenue × 100",
-    steps: [
-      `${money(result.monthly.profit, currency)} ÷ ${money(result.monthly.revenue, currency)} × 100 = ${formatPercent(margin)}`,
-    ],
+    steps: margin == null
+      ? ["Margin is undefined when revenue is zero."]
+      : [`${money(result.monthly.profit, currency)} ÷ ${money(result.monthly.revenue, currency)} × 100 = ${formatPercent(margin)}`],
     result: formatPercent(margin),
     note: "Margin is the share of client revenue left after company cost.",
   };
@@ -236,17 +228,24 @@ export function payFormula(ctx: FormulaContext): FormulaDetail {
   if (mode === "client_rate") {
     const target = form?.target_margin_percentage ?? result.monthly.margin_percentage ?? 0;
     const factor = financingFactor(result);
+    const costs = result.monthly.expense_breakdown;
+    const fixed = result.monthly.additional_expenses - costs.financing - costs.fica - costs.employer_match;
     return {
       title: payType === "hourly" ? "Maximum hourly pay" : "Maximum annual salary",
       expression:
-        "Solve pay so profit ÷ revenue equals the target margin",
+        "Monthly gross = (revenue × (1 − target margin) ÷ (1 + financing factor) − fixed costs − commissions) ÷ (1 + FICA rate + employer match rate)",
       steps: [
         `Revenue = ${money(result.bill_rate, currency)} × ${hoursLabel(result.monthly_billable_hours)} = ${money(result.monthly.revenue, currency)}`,
         `Target margin = ${percentLabel(target)}`,
+        `Fixed costs and commissions = ${money(fixed, currency)}`,
         factor > 0
           ? `Financing factor = ${percentLabel(result.financing.annual_interest_rate)} × ${result.financing.net_term_days} ÷ 365 = ${precise(factor, 6)}`
           : "Financing factor = 0",
-        `The calculator then picks the nearest cent whose reported margin is closest to the target.`,
+        `FICA rate = ${ctx.payroll ? percentLabel(ctx.payroll.fica_rate * 100) : "visa default"}, employer match rate = ${percentLabel(employerMatchRate(form) * 100)}`,
+        payType === "hourly"
+          ? `Hourly pay = ${money(result.monthly.gross_pay, currency)} ÷ ${hoursLabel(result.monthly_paid_hours ?? 0)} paid hours`
+          : `Annual salary = ${money(result.monthly.gross_pay, currency)} × 12`,
+        "The calculator picks the nearest cent whose reported margin is closest to the target.",
       ],
       result:
         payType === "hourly"
@@ -278,10 +277,10 @@ export function payFormula(ctx: FormulaContext): FormulaDetail {
 
 export function clientRateFormula(ctx: FormulaContext): FormulaDetail {
   const { result, currency, mode, form } = ctx;
-  if (mode === "both" && form && form.calculation_mode === "both") {
+  if (mode === "both" && !ctx.solvedRate) {
     return {
       title: "Client hourly rate",
-      expression: "Entered rate, or the rate that meets the target margin",
+      expression: "Entered client billing rate",
       steps: [
         `Revenue = ${money(result.bill_rate, currency)} × ${hoursLabel(result.monthly_billable_hours)} = ${money(result.monthly.revenue, currency)}`,
         "If the target margin is edited, the rate is solved so profit ÷ revenue equals that target.",
@@ -296,14 +295,15 @@ export function clientRateFormula(ctx: FormulaContext): FormulaDetail {
     return {
       title: "Client hourly rate",
       expression:
-        "Revenue = (1 + financing factor) × non-commission cost ÷ (1 − target margin − financed commission rate)",
+        "Client rate = (1 + financing factor) × non-commission cost ÷ (1 − target margin − financed commission rate) ÷ billable hours",
       steps: [
         `Target margin = ${percentLabel(target)}`,
         `Commission rate = ${percentLabel(commissions * 100)}`,
+        `Financed commission rate = ${percentLabel(commissions * (1 + factor) * 100)}`,
         factor > 0
           ? `Financing factor = ${precise(factor, 6)}`
           : "Financing factor = 0",
-        `Bill rate = revenue ÷ ${hoursLabel(result.monthly_billable_hours)} = ${money(result.bill_rate, currency)}`,
+        `Bill rate = ${money(result.monthly.revenue, currency)} ÷ ${hoursLabel(result.monthly_billable_hours)} = ${money(result.bill_rate, currency)}`,
         "The nearest cent whose reported margin is closest to the target is used.",
       ],
       result: money(result.bill_rate, currency),
@@ -335,7 +335,7 @@ export function breakEvenFormula(ctx: FormulaContext): FormulaDetail {
     title: "Break-even rate",
     expression:
       "Non-commission cost/hr × (1 + financing factor) ÷ (1 − commission rate × (1 + financing factor))",
-    steps: [
+    steps: hours <= 0 ? ["A break-even rate requires positive billable hours."] : [
       `Non-commission cost = ${money(costBeforeFinancing, currency)} − ${money(commissionMonthly, currency)} = ${money(nonCommissionMonthly, currency)}`,
       `Non-commission cost/hr = ${money(nonCommissionMonthly, currency)} ÷ ${hoursLabel(hours)} = ${rateMoney(nonCommissionPerHour, currency)}`,
       `Commission rate = ${percentLabel(commissions * 100)}`,
@@ -383,8 +383,8 @@ export function financingFormula(ctx: FormulaContext): FormulaDetail {
     title: "Financing cost",
     expression: "Cost before financing × annual interest × net term days ÷ 365",
     steps: [
-      `Financing factor = ${percentLabel(result.financing.annual_interest_rate)} × ${result.financing.net_term_days} ÷ 365 = ${precise(factor, 6)}`,
-      `${money(before, currency)} × ${precise(factor, 6)} = ${money(result.financing.monthly_cost, currency)}`,
+      `Financing factor = ${percentLabel(result.financing.annual_interest_rate)} × ${result.financing.net_term_days} ÷ 365 ≈ ${precise(factor, 9)}`,
+      `${money(before, currency)} × ${precise(factor, 9)} ≈ ${money(result.financing.monthly_cost, currency)}`,
       `Annual = monthly × 12 = ${money(result.financing.annual_cost, currency)}`,
     ],
     result: money(result.financing.monthly_cost, currency),
@@ -443,9 +443,9 @@ export function whoPaysFormula(
   const { currency } = ctx;
   return {
     title: label,
-    expression: "Monthly amounts grouped by who pays them",
+    expression: "Employer share = total monthly amount − employee share − client share",
     steps: [
-      `Employer ${money(employer, currency)} + employee ${money(employee, currency)} + client ${money(client, currency)}`,
+      `${money(employer + employee + client, currency)} − ${money(employee, currency)} − ${money(client, currency)} = ${money(employer, currency)}`,
     ],
     result: money(employer, currency),
     note: "Only the employer share increases company cost.",
@@ -465,6 +465,32 @@ export function employerTotalFormula(ctx: FormulaContext): FormulaDetail {
   };
 }
 
+export function annualBudgetFormulas({ result, currency }: FormulaContext): FormulaDetail[] {
+  const { annual, monthly } = result;
+  const amount = (value: number) => money(value, currency);
+  const expenses = amount(annual.total_cost - annual.gross_pay);
+  return [
+    {
+      title: "Annual budget",
+      expression: "Monthly revenue × 12",
+      steps: [`${amount(monthly.revenue)} × 12 = ${amount(annual.revenue)}`],
+      result: amount(annual.revenue),
+    },
+    {
+      title: "Employer expenses",
+      expression: "Annual total cost − annual gross pay",
+      steps: [`${amount(annual.total_cost)} − ${amount(annual.gross_pay)} = ${expenses}`],
+      result: expenses,
+    },
+    {
+      title: "Company profit",
+      expression: "Annual revenue − annual total cost",
+      steps: [`${amount(annual.revenue)} − ${amount(annual.total_cost)} = ${amount(annual.profit)}`],
+      result: amount(annual.profit),
+    },
+  ];
+}
+
 export function budgetOfferFormula(ctx: FormulaContext): FormulaDetail {
   const offer = ctx.quote.budget_offer;
   const { currency, payType, quote } = ctx;
@@ -481,15 +507,36 @@ export function budgetOfferFormula(ctx: FormulaContext): FormulaDetail {
   const expenses = offer.annual.total_cost - offer.annual.gross_pay;
   return {
     title: payType === "hourly" ? "Hourly pay you can offer" : "Annual salary you can offer",
-    expression: "Budget − employer expenses − company profit",
+    expression: payType === "hourly"
+      ? "(Monthly budget − employer expenses − profit) ÷ paid hours"
+      : "Annual budget − employer expenses − company profit",
     steps: [
       `Requested budget = ${money(requested, currency)}${payType === "hourly" ? "/hour" : "/year"}`,
-      `Annual budget ${money(offer.annual.revenue, currency)} − expenses ${money(expenses, currency)} − profit ${money(offer.annual.profit, currency)} = ${money(offer.annual.gross_pay, currency)}`,
+      payType === "hourly"
+        ? `(${money(offer.monthly.revenue, currency)} − ${money(offer.monthly.additional_expenses, currency)} − ${money(offer.monthly.profit, currency)}) ÷ ${hoursLabel(offer.monthly_paid_hours ?? 0)} paid hours = ${money(offer.hourly.standard_pay_cost, currency)}/hr`
+        : `Annual budget ${money(offer.annual.revenue, currency)} − expenses ${money(expenses, currency)} − profit ${money(offer.annual.profit, currency)} = ${money(offer.annual.gross_pay, currency)}`,
     ],
     result:
       payType === "hourly"
         ? money(offer.hourly.standard_pay_cost, currency)
         : money(offer.annual.gross_pay, currency),
+  };
+}
+
+export function budgetRateFormula({ result, quote, currency }: FormulaContext): FormulaDetail {
+  const budget = money(result.monthly.revenue, currency);
+  const rate = money(result.bill_rate, currency);
+  return {
+    title: "Required client rate",
+    expression: "Monthly budget ÷ monthly billable hours",
+    steps: [
+      result.monthly_paid_hours == null
+        ? `${money(quote.annual.gross_pay, currency)} ÷ 12 = ${budget}`
+        : `${money(quote.hourly.standard_pay_cost, currency)} × ${hoursLabel(result.monthly_paid_hours)} paid hours = ${budget}`,
+      `${budget} ÷ ${hoursLabel(result.monthly_billable_hours)} billable hours = ${rate}/hr`,
+    ],
+    result: `${rate}/hr`,
+    note: "This rate covers the offered pay, employer expenses and profit.",
   };
 }
 
@@ -526,6 +573,13 @@ export function costLineFormula(
 
   switch (line.key) {
     case "fica":
+      if (!hours) {
+        expression = "Monthly gross pay × FICA rate";
+        if (ficaRate != null) {
+          steps.push(`${money(result.monthly.gross_pay, currency)} × ${percentLabel(ficaRate * 100)} = ${money(line.monthly, currency)}`);
+        }
+        break;
+      }
       expression = "Effective pay/hr × FICA rate × billable hours";
       steps.push(
         `Effective pay/hr = ${money(result.monthly.gross_pay, currency)} ÷ ${hoursLabel(hours)} = ${rateMoney(effective, currency, 4)}`,
@@ -597,7 +651,7 @@ export function costLineFormula(
       }
       break;
     case "employer_match":
-      expression = "Monthly gross pay × employer match rate";
+      expression = "Monthly gross pay × min(contribution rate, match limit) × match percentage";
       steps.push(
         `${money(result.monthly.gross_pay, currency)} × ${percentLabel(employerMatchRate(form) * 100)} = ${money(line.monthly, currency)}`,
       );
@@ -612,7 +666,7 @@ export function costLineFormula(
       expression = "Bill rate × recruiter % × billable hours";
       if (form) {
         steps.push(
-          `${money(result.bill_rate, currency)} × ${percentLabel(form.recruiter_percentage)} × ${hoursLabel(hours)} = ${money(line.monthly, currency)}`,
+          `${rateMoney(result.bill_rate, currency)} × ${percentLabel(form.recruiter_percentage)} × ${hoursLabel(hours)} = ${money(line.monthly, currency)}`,
         );
       }
       break;
@@ -620,7 +674,7 @@ export function costLineFormula(
       expression = "Bill rate × sales % × billable hours";
       if (form) {
         steps.push(
-          `${money(result.bill_rate, currency)} × ${percentLabel(form.sales_percentage)} × ${hoursLabel(hours)} = ${money(line.monthly, currency)}`,
+          `${rateMoney(result.bill_rate, currency)} × ${percentLabel(form.sales_percentage)} × ${hoursLabel(hours)} = ${money(line.monthly, currency)}`,
         );
       }
       break;
@@ -628,7 +682,7 @@ export function costLineFormula(
       expression = "Bill rate × VMS % × billable hours";
       if (form) {
         steps.push(
-          `${money(result.bill_rate, currency)} × ${percentLabel(form.vms_percentage)} × ${hoursLabel(hours)} = ${money(line.monthly, currency)}`,
+          `${rateMoney(result.bill_rate, currency)} × ${percentLabel(form.vms_percentage)} × ${hoursLabel(hours)} = ${money(line.monthly, currency)}`,
         );
       }
       break;
@@ -658,69 +712,41 @@ export function costLineFormula(
             steps.push(`${payer} pays the full ${money(total, currency)}`);
           }
         }
-      } else if (line.group === "immigration" && form) {
+      } else if ((line.group === "immigration" || line.group === "other") && form) {
         const rawKey = line.key.replace(/_(employer|employee|client)$/, "");
-        const item = immigrationItem(form, rawKey);
-        expression = "Fee converted to a monthly amount, then split by payer";
-        if (rawKey === "h4_per_child") {
-          const fee = form.immigration.h4_per_child;
-          const monthly = monthlyFromFrequency(
-            fee.amount * form.h4_children,
-            fee.frequency,
-            fee.amortize_over_months,
-          );
-          steps.push(
-            `${form.h4_children} × ${money(fee.amount, currency)} converted to ${money(monthly, currency)} / month`,
-          );
-        } else if (rawKey === "green_card_attorney") {
+        const extra = /^other_(\d+)$/.exec(rawKey);
+        const item = extra
+          ? form.additional_expenses.filter((expense) =>
+              expense.amount > 0 && (expense.name.trim() || expense.category.trim())
+            )[Number(extra[1])]
+          : immigrationItem(form, rawKey);
+        if (rawKey === "green_card_attorney") {
           const schedule = form.attorney_fees_by_state[form.attorney_state];
+          expression = "(PERM attorney fee + I-140 attorney fee) ÷ amortization months";
           if (schedule) {
-            const total = schedule.perm + schedule.i140;
-            const monthly = monthlyFromFrequency(total, "one_time", schedule.amortize_over_months);
             steps.push(
-              `(${money(schedule.perm, currency)} + ${money(schedule.i140, currency)}) ÷ ${schedule.amortize_over_months} = ${money(monthly, currency)}`,
+              `(${money(schedule.perm, currency)} + ${money(schedule.i140, currency)}) ÷ ${schedule.amortize_over_months} = ${money(line.monthly, currency)}`,
             );
           }
         } else if (item) {
-          const monthly = monthlyFromFrequency(
-            item.amount,
-            item.frequency,
-            item.amortize_over_months,
-          );
-          if (item.frequency === "monthly") {
-            steps.push(`Monthly fee = ${money(item.amount, currency)}`);
-          } else if (item.frequency === "annual") {
-            steps.push(`${money(item.amount, currency)} ÷ 12 = ${money(monthly, currency)}`);
-          } else {
-            steps.push(
-              `${money(item.amount, currency)} ÷ ${item.amortize_over_months || 1} = ${money(monthly, currency)}`,
-            );
-          }
-          const share = payerShare(monthly, item, line.payer);
-          steps.push(`${share.expression} = ${money(line.monthly, currency)}`);
-        }
-      } else if (line.group === "other" && form) {
-        const match = /^other_(\d+)_/.exec(line.key);
-        const item = match ? form.additional_expenses[Number(match[1])] : undefined;
-        expression = "Expense converted to a monthly amount";
-        if (item) {
-          const monthly = monthlyFromFrequency(
-            item.amount,
-            item.frequency,
-            item.amortize_over_months,
-          );
-          if (item.frequency === "monthly") {
-            steps.push(`Monthly = ${money(item.amount, currency)}`);
-          } else if (item.frequency === "annual") {
-            steps.push(`${money(item.amount, currency)} ÷ 12 = ${money(monthly, currency)}`);
-          } else {
-            steps.push(
-              `${money(item.amount, currency)} ÷ ${item.amortize_over_months || 1} = ${money(monthly, currency)}`,
-            );
-          }
-          const share = payerShare(monthly, item, line.payer);
-          if ((item.payers?.length ?? 1) > 1) {
-            steps.push(`${share.expression} = ${money(line.monthly, currency)}`);
+          const h4 = IMMIGRATION_FIELDS_BY_VISA[form.visa_type].h4;
+          const count = rawKey === "h4_per_child" && h4 ? form[h4.children] : null;
+          const months = item.frequency === "annual" ? 12
+            : item.frequency === "one_time" ? Math.round(item.amortize_over_months) || 1 : 1;
+          const monthly = item.amount * (count ?? 1) / months;
+          const split = item.payers.length > 1;
+          expression = count != null ? "H-4 child count × fee per child" : "Fee";
+          if (months > 1) expression += item.frequency === "annual" ? " ÷ 12" : " ÷ amortization months";
+          if (split) expression += " × payer share";
+          if (!split && months === 1 && count == null) expression = "Full fee for this month";
+          const amount = money(item.amount, currency);
+          const base = count != null ? `${count} × ${amount}` : amount;
+          steps.push(months > 1
+            ? `${base} ÷ ${months} = ${money(monthly, currency)} per month`
+            : `Monthly fee = ${base}`);
+          if (split) {
+            const share = payerShare(monthly, item, line.payer);
+            steps.push(`${line.payer} share = ${share.expression} = ${money(line.monthly, currency)}`);
           }
         }
       } else {

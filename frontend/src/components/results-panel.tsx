@@ -8,6 +8,8 @@ import {
   defaultCostDraft,
 } from "@/components/cost-rates-dialog";
 import { FormulaHint, FormulaLabel } from "@/components/formula-hint";
+import { FormulasButton } from "@/components/formulas-dialog";
+import { PAYER_ROWS } from "@/lib/ledger";
 import { MoneyLedger } from "@/components/money-ledger";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,17 +20,22 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type {
+  CalculationDefaults,
   CalculationMode,
   CalculatorFormValues,
+  CompanyRates,
+  CompanySize,
   CostRateDraft,
   MarginCalculateResponse,
   PayType,
   PayerCostBreakdown,
   PayrollRateOverride,
-  SupplementalExpenseBreakdown,
 } from "@/lib/types";
+import { companyRates, sameRates } from "@/lib/company-profiles";
 import {
+  annualBudgetFormulas,
   budgetOfferFormula,
+  budgetRateFormula,
   clientRateFormula,
   employerTotalFormula,
   fullRequestRateFormula,
@@ -49,23 +56,16 @@ interface ResultsPanelProps {
   error: string | null;
   loading: boolean;
   applying: boolean;
-  calculationMode: CalculationMode;
-  payType: PayType;
-  visaRates: Record<string, PayrollRateOverride> | null;
+  scenario: {
+    form: CalculatorFormValues;
+    payroll: PayrollRateOverride | null;
+    solvedRate: boolean;
+  } | null;
+  defaults: CalculationDefaults | null;
   readForm: () => CalculatorFormValues | null;
   readPayroll: () => PayrollRateOverride | null;
   onApplyCostRates: (draft: CostRateDraft) => Promise<string | null>;
 }
-
-const PAYER_ROWS: {
-  key: keyof Pick<SupplementalExpenseBreakdown, "health" | "immigration" | "retirement" | "additional">;
-  label: string;
-}[] = [
-  { key: "health", label: "Health" },
-  { key: "immigration", label: "Immigration" },
-  { key: "retirement", label: "401(k)" },
-  { key: "additional", label: "Other Expenses" },
-];
 
 function statusStyles(status: MarginCalculateResponse["status"]) {
   switch (status) {
@@ -176,7 +176,6 @@ function BudgetOfferCard({
   const hourly = payType === "hourly";
   const unit = hourly ? "/hour" : "/year";
   const requested = hourly ? quote.hourly.standard_pay_cost : quote.annual.gross_pay;
-  const offered = hourly ? offer?.hourly.standard_pay_cost : offer?.annual.gross_pay;
   return (
     <Card>
       <CardHeader>
@@ -188,73 +187,56 @@ function BudgetOfferCard({
       <CardContent className="space-y-4">
         {offer ? (
           <>
-            <div className="rounded-md bg-primary px-4 py-4 text-white">
-              <p className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-[2.375rem] font-bold leading-none tracking-tight tabular-nums">
-                  {money(offered)}
-                </span>
-                <span className="text-base text-white/80">{unit}</span>
-                <FormulaHint
-                  label={hourly ? "Hourly pay you can offer" : "Annual salary you can offer"}
-                  formula={budgetOfferFormula(formulas)}
-                  tone="onPrimary"
-                />
-              </p>
-              <p className="mt-2 text-sm text-white/90">
-                {money(offer.monthly.gross_pay)} gross per month · {formatPercent(offer.monthly.margin_percentage)} profit margin
-              </p>
-            </div>
+            {hourly ? (
+              <div className="grid gap-2 min-[360px]:grid-cols-2 sm:gap-3">
+                <div className="rounded-md bg-primary p-3 text-white sm:p-4">
+                  <div className="flex items-center justify-between gap-1 text-xs font-semibold sm:text-sm">
+                    Employee pay
+                    <FormulaHint label="Hourly pay you can offer" formula={budgetOfferFormula(formulas)} tone="onPrimary" />
+                  </div>
+                  <p className="mt-2 flex flex-wrap items-baseline gap-x-1 tabular-nums">
+                    <span className="text-2xl font-bold tracking-tight sm:text-3xl">{money(offer.hourly.standard_pay_cost)}</span>
+                    <span className="text-sm text-white/80">/hr</span>
+                  </p>
+                  <p className="mt-1 text-xs text-white/90 sm:text-sm">
+                    {money(offer.monthly.gross_pay)} gross per month
+                  </p>
+                </div>
+                <div className="rounded-md bg-selected p-3 text-primary ring-1 ring-inset ring-line sm:p-4">
+                  <div className="flex items-center justify-between gap-1 text-xs font-semibold sm:text-sm">
+                    Required client rate
+                    <FormulaHint label="Required client rate" formula={budgetRateFormula(formulas)} />
+                  </div>
+                  <p className="mt-2 flex flex-wrap items-baseline gap-x-1 tabular-nums">
+                    <span className="text-2xl font-bold tracking-tight sm:text-3xl">{money(offer.bill_rate)}</span>
+                    <span className="text-sm">/hr</span>
+                  </p>
+                  <p className="mt-1 text-xs sm:text-sm">
+                    {formatPercent(offer.monthly.margin_percentage)} profit margin
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-md bg-primary px-4 py-4 text-white">
+                <p className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-[2.375rem] font-bold leading-none tracking-tight tabular-nums">
+                    {money(offer.annual.gross_pay)}
+                  </span>
+                  <span className="text-base text-white/80">{unit}</span>
+                  <FormulaHint label="Annual salary you can offer" formula={budgetOfferFormula(formulas)} tone="onPrimary" />
+                </p>
+                <p className="mt-2 text-sm text-white/90">
+                  {money(offer.monthly.gross_pay)} gross per month · {formatPercent(offer.monthly.margin_percentage)} profit margin
+                </p>
+              </div>
+            )}
             <dl className="space-y-2 text-sm tabular-nums">
-              <div className="flex justify-between gap-3">
-                <dt>
-                  <FormulaLabel
-                    label="Annual budget"
-                    formula={{
-                      title: "Annual budget",
-                      expression: "Monthly revenue × 12",
-                      steps: [
-                        `Monthly revenue = ${money(offer.monthly.revenue)}`,
-                        `${money(offer.monthly.revenue)} × 12 = ${money(offer.annual.revenue)}`,
-                      ],
-                      result: money(offer.annual.revenue),
-                      note: "The requested pay is treated as the monthly budget, then priced as a billing rate.",
-                    }}
-                  />
-                </dt>
-                <dd>{money(offer.annual.revenue)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt>
-                  <FormulaLabel
-                    label="Employer expenses"
-                    formula={{
-                      title: "Employer expenses",
-                      expression: "Total cost − gross pay",
-                      steps: [
-                        `${money(offer.annual.total_cost)} − ${money(offer.annual.gross_pay)} = ${money(offer.annual.total_cost - offer.annual.gross_pay)}`,
-                      ],
-                      result: money(offer.annual.total_cost - offer.annual.gross_pay),
-                    }}
-                  />
-                </dt>
-                <dd>− {money(offer.annual.total_cost - offer.annual.gross_pay)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt>
-                  <FormulaLabel
-                    label="Company profit"
-                    formula={{
-                      title: "Company profit",
-                      expression: "Annual revenue − annual total cost",
-                      steps: [
-                        `${money(offer.annual.revenue)} − ${money(offer.annual.total_cost)} = ${money(offer.annual.profit)}`,
-                      ],
-                      result: money(offer.annual.profit),
-                    }}
-                  />
-                </dt>
-                <dd>− {money(offer.annual.profit)}</dd>
-              </div>
+              {annualBudgetFormulas(formulas).map((detail, index) => (
+                <div key={detail.title} className="flex justify-between gap-3">
+                  <dt><FormulaLabel label={detail.title} formula={detail} /></dt>
+                  <dd>{index > 0 && "− "}{detail.result}</dd>
+                </div>
+              ))}
               <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold">
                 <dt>
                   <FormulaLabel label="Annual gross pay" formula={budgetOfferFormula(formulas)} />
@@ -393,13 +375,20 @@ export function ResultsPanel({
   error,
   loading,
   applying,
-  calculationMode,
-  payType,
-  visaRates,
+  scenario,
+  defaults,
   readForm,
   readPayroll,
   onApplyCostRates,
 }: ResultsPanelProps) {
+  const visaRates = defaults?.visa_payroll_rates;
+  const profiles = defaults?.company_size_profiles;
+  const [applied, setApplied] = useState<{
+    size: CompanySize;
+    rates: CompanyRates;
+    custom: CompanyRates;
+  } | null>(null);
+  const [storageWarning, setStorageWarning] = useState(false);
   const [rateEditor, setRateEditor] = useState<{
     initial: CostRateDraft;
     defaults: CostRateDraft | null;
@@ -415,7 +404,7 @@ export function ResultsPanel({
     );
   }
 
-  if (!quote) {
+  if (!quote || !scenario) {
     return (
       <Card className={error ? "border-negative" : undefined}>
         <CardHeader>
@@ -428,6 +417,8 @@ export function ResultsPanel({
     );
   }
 
+  const { form, solvedRate } = scenario;
+  const { calculation_mode: calculationMode, pay_type: payType } = form;
   const employeePay = calculationMode === "employee_pay";
   const result = employeePay ? quote.budget_offer ?? quote : quote;
   const currency = result.currency || "USD";
@@ -442,13 +433,16 @@ export function ResultsPanel({
   const hasSupplemental = PAYER_ROWS.some((row) =>
     payerHasAmount(supplemental[row.key]),
   );
-  const form = readForm();
-  const table = form && visaRates ? visaRates[form.visa_type] : null;
+  const table = visaRates?.[form.visa_type];
+  const active = applied && table && sameRates(applied.rates, currentCostDraft(form, table))
+    ? applied
+    : null;
   const formulas: FormulaContext = {
     result,
     quote,
     form,
-    payroll: readPayroll() ?? table ?? null,
+    payroll: scenario.payroll ?? table ?? null,
+    solvedRate,
     payType,
     mode: calculationMode,
     currency,
@@ -514,19 +508,24 @@ export function ResultsPanel({
             payType={payType}
             currency={currency}
             formulas={formulas}
-            configureButton={(
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="shrink-0"
-                onClick={openRateEditor}
-              >
-                <SettingsIcon />
-                Configure
-              </Button>
+            actions={(
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={openRateEditor}>
+                    <SettingsIcon />
+                    Configure
+                  </Button>
+                  <FormulasButton formulas={formulas} />
+                </div>
+                {active && <span className="text-xs capitalize text-muted">{active.size} company</span>}
+              </div>
             )}
           />
+          {storageWarning && (
+            <p role="status" className="mt-2 text-xs text-negative">
+              Rates applied to this estimate. Browser storage was unavailable.
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -606,8 +605,19 @@ export function ResultsPanel({
         <CostRatesDialog
           initial={rateEditor.initial}
           defaults={rateEditor.defaults}
+          profiles={profiles}
+          initialTab={active?.size ?? "custom"}
+          custom={active?.custom ?? companyRates(rateEditor.initial)}
           applying={applying}
           onApply={onApplyCostRates}
+          onApplied={(tab, rates, stored) => {
+            setApplied(tab === "custom" ? null : {
+              size: tab,
+              rates: companyRates(rates),
+              custom: active?.custom ?? companyRates(rateEditor.initial),
+            });
+            setStorageWarning(!stored);
+          }}
           onClose={() => setRateEditor(null)}
         />
       ) : null}

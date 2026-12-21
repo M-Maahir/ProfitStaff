@@ -16,11 +16,26 @@ class VisaRateConfig(BaseModel):
     suta_per_hour: float = Field(ge=0)
 
 
+class CompanySizeProfile(BaseModel):
+    employee_range: str = Field(min_length=1)
+    admin_per_hour: float = Field(ge=0)
+    workers_comp_per_hour: float = Field(ge=0)
+    medical_monthly: float = Field(ge=0)
+    match_limit_percentage: float = Field(ge=0, le=100)
+
+
+class CompanySizeProfiles(BaseModel):
+    small: CompanySizeProfile
+    medium: CompanySizeProfile
+    large: CompanySizeProfile
+
+
 class CalculationConfig(BaseModel):
     default_currency: str
     supported_currencies: list[str]
     standard_annual_hours: float = Field(gt=0)
     visa_payroll_rates: dict[str, VisaRateConfig]
+    company_size_profiles: CompanySizeProfiles
 
     @model_validator(mode="after")
     def validate_defaults(self) -> "CalculationConfig":

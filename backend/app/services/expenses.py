@@ -91,7 +91,7 @@ _IMMIGRATION_FIELDS_BY_VISA: dict[str, frozenset[str]] = {
     ),
     "OPT": frozenset({"opt"}),
     "STEM OPT": frozenset({"stem_opt"}),
-    "H4 EAD": frozenset({"h4", "h4_attorney", "ead", "ead_attorney"}),
+    "H4 EAD": frozenset({"h4", "h4_attorney", "ead", "ead_attorney", "additional_h4s"}),
     "TN": frozenset({"tn"}),
     "H1 Transfer": frozenset(
         {
@@ -168,7 +168,7 @@ def applicable_immigration_named_entries(
             )
             for index, item in enumerate(immigration.h1_transfer_additional_h4s)
         )
-    if visa_type in {"H1B", "H1 Transfer"} and immigration.h4_children and immigration.h4_per_child:
+    if visa_type in {"H1B", "H1 Transfer", "H4 EAD"} and immigration.h4_children and immigration.h4_per_child:
         fee = immigration.h4_per_child
         entries.append((
             "h4_per_child",

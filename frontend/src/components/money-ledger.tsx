@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { FormulaLabel } from "@/components/formula-hint";
+import { COST_GROUPS, ledgerLines } from "@/lib/ledger";
 import {
   billingLineFormula,
   breakEvenFormula,
@@ -20,64 +21,17 @@ import {
 import type { CostLine, MarginCalculateResponse, PayType } from "@/lib/types";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 
-const COST_GROUPS: { key: string; label: string }[] = [
-  { key: "immigration", label: "Immigration" },
-  { key: "benefits", label: "Benefits and insurance" },
-  { key: "payroll", label: "Payroll taxes" },
-  { key: "employment", label: "Employment costs" },
-  { key: "retirement", label: "Retirement" },
-  { key: "commission", label: "Commissions" },
-  { key: "other", label: "Other expenses" },
-  { key: "financing", label: "Financing" },
-];
-
 interface MoneyLedgerProps {
   result: MarginCalculateResponse;
   payType: PayType;
   currency: string;
   formulas: FormulaContext;
-  configureButton?: ReactNode;
+  actions?: ReactNode;
 }
 
 function perHour(monthly: number, hours: number): number | null {
   if (hours <= 0) return null;
   return monthly / hours;
-}
-
-function fallbackLines(result: MarginCalculateResponse): CostLine[] {
-  const breakdown = result.monthly.expense_breakdown;
-  const hours = result.monthly_billable_hours;
-  const entries: [string, string, string, number][] = [
-    ["fica", "FICA", "payroll", breakdown.fica],
-    ["futa", "FUTA", "payroll", breakdown.futa],
-    ["suta", "SUTA", "payroll", breakdown.suta],
-    ["workers_comp", "Workers Comp", "employment", breakdown.workers_comp],
-    ["pto", "PTO", "employment", breakdown.pto],
-    ["admin", "Administration", "employment", breakdown.admin],
-    ["visa", "Visa (Hourly)", "employment", breakdown.visa],
-    ["insurance", "Other Insurance", "benefits", breakdown.insurance],
-    ["health", "Health", "benefits", breakdown.health],
-    ["immigration", "Immigration", "immigration", breakdown.immigration],
-    ["retirement", "Fixed retirement cost", "retirement", breakdown.retirement],
-    ["employer_match", "401(k) Match", "retirement", breakdown.employer_match],
-    ["recruiter", "Recruiter", "commission", breakdown.recruiter],
-    ["sales", "Sales", "commission", breakdown.sales],
-    ["vms", "VMS", "commission", breakdown.vms],
-    ["other", "Other", "other", breakdown.other],
-    ["financing", "Financing Cost", "financing", breakdown.financing],
-  ];
-  return entries.flatMap(([key, label, group, monthly]) => {
-    if (!monthly) return [];
-    return [{
-      key,
-      label,
-      group,
-      payer: "employer" as const,
-      monthly,
-      annual: monthly * 12,
-      hourly: hours > 0 ? monthly / hours : null,
-    }];
-  });
 }
 
 function LedgerRow({
@@ -135,12 +89,12 @@ export function MoneyLedger({
   payType,
   currency,
   formulas,
-  configureButton,
+  actions,
 }: MoneyLedgerProps) {
   const hours = result.monthly_billable_hours || (
     result.bill_rate > 0 ? result.monthly.revenue / result.bill_rate : 0
   );
-  const lines = result.cost_lines?.length ? result.cost_lines : fallbackLines(result);
+  const lines = ledgerLines(result);
   const employerLines = lines.filter((line) => line.payer === "employer");
   const outsideLines = lines.filter((line) => line.payer !== "employer");
   const employerMonthly = employerLines.reduce((sum, line) => sum + line.monthly, 0);
@@ -148,8 +102,8 @@ export function MoneyLedger({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-[12rem] flex-1">
           <h3 className="text-[1.125rem] font-semibold uppercase leading-6 text-foreground">
             Money ledger
           </h3>
@@ -157,7 +111,7 @@ export function MoneyLedger({
             Every billed, paid, and withheld amount for this placement
           </p>
         </div>
-        {configureButton}
+        {actions}
       </div>
 
       <div className="grid grid-cols-3 gap-3 rounded-md border border-line bg-background px-3 py-3">

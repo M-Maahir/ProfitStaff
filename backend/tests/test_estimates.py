@@ -59,6 +59,29 @@ def calculate(client, payload):
     return response.json()
 
 
+@pytest.mark.parametrize("visa", ["H1B", "H1 Transfer", "H4 EAD"])
+def test_h4_filing_counts_children_and_charges_attorney_once(client, visa):
+    transfer = visa == "H1 Transfer"
+    attorney = "h1_transfer_h4_attorney" if transfer else "h4_attorney"
+    extra = "h1_transfer_additional_h4s" if transfer else "additional_h4s"
+    quote = calculate(client, {
+        "employment": {"visa_type": visa},
+        "billing": {"bill_rate": 100, "monthly_billable_hours": 160},
+        "compensation": {"pay_type": "salaried", "annual_salary": 120000},
+        "immigration": {
+            "h4_children": 3,
+            "h4_per_child": {"amount": 120, "amortize_over_months": 12},
+            attorney: {"amount": 600, "amortize_over_months": 12},
+            extra: [{"amount": 45, "paid_by": "employee"}],
+        },
+    })
+    costs = quote["monthly"]["supplemental_expense_breakdown"]["immigration"]
+    assert costs == {"employer": 80, "employee": 45, "client": 0}
+    lines = {line["key"]: line["monthly"] for line in quote["cost_lines"]}
+    assert lines["h4_per_child_employer"] == 30
+    assert lines[f"{attorney}_employer"] == 50
+
+
 def test_cost_lines_itemize_placement_money(client, estimate):
     estimate["billing"]["bill_rate"] = 120
     estimate["compensation"] = {"pay_type": "salaried", "annual_salary": 120000}
@@ -145,6 +168,7 @@ def test_hourly_budget_uses_paid_hours_and_prices_request_by_billable_hours(clie
     assert offer["monthly"]["revenue"] == 12000
     assert offer["monthly"]["profit"] == 2400
     assert offer["hourly"]["standard_pay_cost"] == 60
+    assert offer["bill_rate"] == 75
     assert quote["hourly"]["standard_pay_cost"] == 80
     assert quote["bill_rate"] == 98.44
 

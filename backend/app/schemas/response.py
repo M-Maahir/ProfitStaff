@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.config.loader import CompanySizeProfiles
+
 
 class HourlyMetrics(BaseModel):
     """Per-billable-hour metrics. Null when billable hours are zero."""
@@ -193,6 +195,7 @@ class VisaPayrollRateResponse(BaseModel):
 
 
 class CalculationDefaultsResponse(BaseModel):
-    """Payroll rates from calculation_defaults.json, including visa aliases."""
+    """Configured payroll rates and optional company expense presets for the UI."""
 
     visa_payroll_rates: dict[str, VisaPayrollRateResponse]
+    company_size_profiles: CompanySizeProfiles

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException
 
+from app.config.loader import get_calculation_config
 from app.domain.visa_rates import get_visa_rates, get_visa_types
 from app.schemas.request import MarginCalculateRequest
 from app.schemas.response import (
@@ -29,10 +30,10 @@ async def calculate_margin_endpoint(request: MarginCalculateRequest,) -> MarginC
 @router.get(
     "/calculation-defaults",
     response_model=CalculationDefaultsResponse,
-    summary="Read configured payroll rates",
+    summary="Read configured payroll rates and company size profiles",
 )
 async def calculation_defaults() -> CalculationDefaultsResponse:
-    """Return the visa payroll table used when a request omits rate overrides."""
+    """Return visa payroll defaults and editable company size examples."""
     rates = {
         visa_type: VisaPayrollRateResponse(
             fica_rate=get_visa_rates(visa_type).fica_rate,
@@ -41,4 +42,7 @@ async def calculation_defaults() -> CalculationDefaultsResponse:
         )
         for visa_type in get_visa_types()
     }
-    return CalculationDefaultsResponse(visa_payroll_rates=rates)
+    return CalculationDefaultsResponse(
+        visa_payroll_rates=rates,
+        company_size_profiles=get_calculation_config().company_size_profiles,
+    )

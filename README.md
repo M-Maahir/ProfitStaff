@@ -64,10 +64,22 @@ Choose **Salaried** and enter annual dollars (120000 for $120k), or **Hourly** a
 **Employee Pay** treats the requested amount as the total budget. For hourly pay, the monthly budget is the requested hourly amount times paid hours. The first result shows the gross offer after employer expenses and profit, with the detailed costs calculated on that offer. The second result uses billable hours to price the full requested pay, including the higher pay-based costs. If the budget cannot support positive pay, the calculator shows a warning and the full-request quote with its own breakdown.
 
 - **Health** uses a base monthly premium plus the number of covered dependents times the per-dependent premium for each plan. Choose a payer or split the premium by employer percentage. The $700 workbook example appears under Medical. Other insurance is an additional employer cost.
-- **Immigration** uses the entered fees. H1B and transfers support optional premium processing and a fee multiplied by the H-4 child count. Use individual H-4 rows for additional costs only. Health dependents are counted separately.
+- **Immigration** gives H-1B, H-1 Transfer and H-4 EAD separate H-4 choices, each set to **No** initially. Choose **Yes** to enter the child count and total H-4 attorney fee together, plus any applicable filing, EAD or extra dependent fees. Only the per-child fee is multiplied by the child count. **No** excludes all fees in that section while keeping the entries available if you switch back. Premium processing, sponsorship and health dependents are independent.
 - **Green card sponsorship** includes PERM and I-140 expenses plus the selected state's employer-paid attorney fees. Select a state, enter both legal fees and the number of months to spread them over, then save to reuse that schedule in the same browser. Only saved schedules persist. Fees start at zero.
 - **401(k)** shows employee deferrals separately from the employer match. For a 50% match on the first 6% of gross pay, an 8% deferral costs the employer 3% of pay. The fixed hourly retirement expense is separate.
 - **Who pays** shows monthly equivalents by payer. Only employer shares increase employment costs. Annual figures project the modeled month across 12 months, so use 12 months of amortization to include a one-time fee once in a one-year estimate.
+
+## Formulas
+
+Open **Formulas** beside **Configure** in the Money ledger to see the formulas and results for the last successful calculation. Search by name, category or expression. Select **Show steps** to see how the numbers were calculated. In Employee Pay mode, switch between **Affordable offer** and **Full request** when both are available.
+
+## Company size profiles
+
+Open **Configure** in the Money ledger. **Custom** starts with the current estimate. **Small**, **Medium**, and **Large** preview editable examples for administration, workers' compensation, the medical base premium and the 401(k) match limit. The match limit only affects costs when contributions and employer matching are enabled. Payroll and the other shared fields stay the same when switching sizes.
+
+Choose **Apply** to recalculate and save the selected size's four rates in this browser. **Reset to Defaults** followed by **Apply** removes that size's saved override. Resetting **Custom** restores all fields in the dialog to the calculator defaults for the selected visa. **Cancel** discards pending changes. A new page starts in **Custom**.
+
+The example rates and employee ranges live in `company_size_profiles` in `backend/app/config/calculation_defaults.json`. Replace them with your own figures and restart the API to reload the configuration. The UI reads them from `GET /api/v1/calculation-defaults` and submits the selected amounts through the existing expense, health and retirement inputs.
 
 ## Excel parity
 

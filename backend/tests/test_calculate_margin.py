@@ -1182,9 +1182,38 @@ def test_health_allocation_uses_only_employer_share(client: TestClient) -> None:
 def test_calculation_defaults_come_from_configuration(client: TestClient) -> None:
     response = client.get("/api/v1/calculation-defaults")
     assert response.status_code == 200
+    profiles = response.json()["company_size_profiles"]
+    assert profiles == get_calculation_config().company_size_profiles.model_dump()
+    assert set(profiles) == {"small", "medium", "large"}
     rates = response.json()["visa_payroll_rates"]
     assert rates["H1B"] == {"fica_rate": 0.0765, "futa_per_hour": 0.006, "suta_per_hour": 0.027}
     assert rates["H1 Transfer"] == rates["H1B"]
     assert rates["OPT"]["fica_rate"] == 0.0
     assert rates["OPT"]["futa_per_hour"] == 0.006
     assert rates["1099"] == {"fica_rate": 0.0, "futa_per_hour": 0.0, "suta_per_hour": 0.0}
+
+
+@pytest.mark.parametrize("size", ["small", "medium", "large"])
+def test_company_profile_uses_existing_expenses_and_benefits(client: TestClient, size: str) -> None:
+    profile = client.get("/api/v1/calculation-defaults").json()["company_size_profiles"][size]
+    response = client.post("/api/v1/calculate-margin", json={
+        "compensation": {"pay_type": "salaried", "annual_salary": 120000},
+        "billing": {"bill_rate": 100, "monthly_billable_hours": 160},
+        "employment": {"visa_type": "H1B"},
+        "expenses": {
+            "admin_per_hour": profile["admin_per_hour"],
+            "workers_comp_per_hour": profile["workers_comp_per_hour"],
+        },
+        "health": {"general": {"monthly_amount": profile["medical_monthly"]}},
+        "retirement": {
+            "contribution_enabled": True, "contribution_percentage": 10,
+            "matching_enabled": True, "match_percentage": 50,
+            "match_limit_percentage": profile["match_limit_percentage"],
+        },
+    })
+    assert response.status_code == 200
+    costs = response.json()["monthly"]["expense_breakdown"]
+    assert costs["admin"] == pytest.approx(profile["admin_per_hour"] * 160)
+    assert costs["workers_comp"] == pytest.approx(profile["workers_comp_per_hour"] * 160)
+    assert costs["health"] == profile["medical_monthly"]
+    assert costs["employer_match"] == 50 * min(10, profile["match_limit_percentage"])

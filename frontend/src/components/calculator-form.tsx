@@ -19,6 +19,7 @@ import {
   FREQUENCY_OPTIONS,
   IMMIGRATION_FIELD_LABELS,
   IMMIGRATION_FIELDS_BY_VISA,
+  feeFormKey,
   IMMIGRATION_PAYER_OPTIONS,
   SUPPORTED_CURRENCIES,
   VISA_OPTIONS,
@@ -32,6 +33,7 @@ import {
   type Frequency,
   type PaidBy,
   type PayerSplitForm,
+  type RateEditor,
   type TimedExpenseForm,
 } from "@/lib/types";
 import { targetMarginFormula, type FormulaDetail } from "@/lib/formulas";
@@ -51,20 +53,7 @@ interface CalculatorFormProps {
     margin?: number;
     nonce: number;
   } | null;
-  onRegisterRates?: (editor: {
-    read: () => CalculatorFormValues;
-    writeExpenses: (draft: {
-      monthlyInsurance: number;
-      workersCompPerHour: number;
-      ptoPerHour: number;
-      retirementPerHour: number;
-      adminPerHour: number;
-      visaExpensePerHour: number;
-      recruiterPercent: number;
-      salesPercent: number;
-      vmsPercent: number;
-    }) => CalculatorFormValues;
-  }) => void;
+  onRegisterRates?: (editor: RateEditor) => void;
   onVisaType?: (visaType: CalculatorFormValues["visa_type"]) => void;
   actionsContainer?: HTMLElement | null;
 }
@@ -439,6 +428,10 @@ export function CalculatorForm({
     control,
     name: "immigration.h1_transfer_additional_h4s",
   });
+  const eadAdditionalH4s = useFieldArray({
+    control,
+    name: "immigration.h4_ead_additional_h4s",
+  });
   const additionalExpenses = useFieldArray({
     control,
     name: "additional_expenses",
@@ -451,17 +444,41 @@ export function CalculatorForm({
   useEffect(() => {
     onRegisterRates?.({
       read: () => getValues(),
-      writeExpenses: (draft) => {
-        setValue("monthly_insurance", draft.monthlyInsurance);
-        setValue("workers_comp_per_hour", draft.workersCompPerHour);
-        setValue("pto_per_hour", draft.ptoPerHour);
-        setValue("retirement_per_hour", draft.retirementPerHour);
-        setValue("admin_per_hour", draft.adminPerHour);
-        setValue("visa_expense_per_hour", draft.visaExpensePerHour);
-        setValue("recruiter_percentage", draft.recruiterPercent);
-        setValue("sales_percentage", draft.salesPercent);
-        setValue("vms_percentage", draft.vmsPercent);
-        return getValues();
+      stage: (draft) => {
+        const current = getValues();
+        const expenses = {
+          monthly_insurance: draft.monthlyInsurance,
+          workers_comp_per_hour: draft.workersCompPerHour,
+          pto_per_hour: draft.ptoPerHour,
+          retirement_per_hour: draft.retirementPerHour,
+          admin_per_hour: draft.adminPerHour,
+          visa_expense_per_hour: draft.visaExpensePerHour,
+          recruiter_percentage: draft.recruiterPercent,
+          sales_percentage: draft.salesPercent,
+          vms_percentage: draft.vmsPercent,
+        };
+        const values = {
+          ...current,
+          ...expenses,
+          health: {
+            ...current.health,
+            general: { ...current.health.general, monthly_amount: draft.medicalMonthly },
+          },
+          retirement: { ...current.retirement, match_limit_percentage: draft.matchLimitPercent },
+        };
+        return {
+          values,
+          commit: () => {
+            for (const key of Object.keys(expenses) as (keyof typeof expenses)[]) {
+              setValue(key, expenses[key]);
+            }
+            setValue("health.general.monthly_amount", draft.medicalMonthly);
+            setValue("retirement.match_limit_percentage", draft.matchLimitPercent);
+            // The server has already calculated these values.
+            lastLiveValuesRef.current = getValues();
+            lastLiveKeyRef.current = JSON.stringify(lastLiveValuesRef.current);
+          },
+        };
       },
     });
   }, [getValues, onRegisterRates, setValue]);
@@ -471,7 +488,10 @@ export function CalculatorForm({
   }, [onVisaType, visaType]);
   const premiumKey = visaType === "H1B" ? "h1b_premium_enabled" : "h1_transfer_premium_enabled";
   const premiumEnabled = watch(premiumKey);
-  const children = watch("h4_children");
+  const applicableImmigration = IMMIGRATION_FIELDS_BY_VISA[visaType];
+  const h4 = applicableImmigration.h4;
+  const h4Enabled = watch(h4?.enabled ?? "h1b_h4_enabled");
+  const children = watch(h4?.children ?? "h4_children");
   const sponsorship = watch("green_card_enabled");
   const attorneyState = watch("attorney_state");
   const health = watch("health");
@@ -516,10 +536,12 @@ export function CalculatorForm({
   }
   const immigration = watch("immigration");
   const extraExpenses = watch("additional_expenses");
-  const applicableImmigration = IMMIGRATION_FIELDS_BY_VISA[visaType];
-  const dependentH4Key = applicableImmigration.additionalH4Key ?? "additional_h4s";
-  const dependentH4s =
-    dependentH4Key === "h1_transfer_additional_h4s" ? transferAdditionalH4s : additionalH4s;
+  const dependentH4Key = h4?.additional ?? "additional_h4s";
+  const dependentH4s = {
+    additional_h4s: additionalH4s,
+    h1_transfer_additional_h4s: transferAdditionalH4s,
+    h4_ead_additional_h4s: eadAdditionalH4s,
+  }[dependentH4Key];
 
   const skipLiveRef = useRef(false);
   const lastLiveKeyRef = useRef<string | null>(null);
@@ -576,12 +598,7 @@ export function CalculatorForm({
     onSubmit(values, { ignoreTargetMargin: true });
   };
 
-  const allocationFor = (
-    field: keyof Omit<
-      CalculatorFormValues["immigration"],
-      "additional_h4s" | "h1_transfer_additional_h4s"
-    >,
-  ): ImmigrationAllocation => ({
+  const allocationFor = (field: ReturnType<typeof feeFormKey>): ImmigrationAllocation => ({
     expense: immigration?.[field],
     onPayersChange: (payers) => {
       setValue(`immigration.${field}.payers`, payers);
@@ -592,16 +609,18 @@ export function CalculatorForm({
     },
   });
 
+  const feeFields = (fee: ImmigrationFieldKey) => {
+    const key = feeFormKey(visaType, fee);
+    return {
+      frequency: immigration[key].frequency,
+      amountRegistration: register(`immigration.${key}.amount`, { valueAsNumber: true }),
+      frequencyRegistration: register(`immigration.${key}.frequency`),
+      amortizeRegistration: register(`immigration.${key}.amortize_over_months`, { valueAsNumber: true }),
+      allocation: allocationFor(key),
+    };
+  };
   const feeBlock = (key: ImmigrationFieldKey) => (
-    <ImmigrationBlock
-      key={key}
-      label={IMMIGRATION_FIELD_LABELS[key]}
-      frequency={immigration[key].frequency}
-      amountRegistration={register(`immigration.${key}.amount`, { valueAsNumber: true })}
-      frequencyRegistration={register(`immigration.${key}.frequency`)}
-      amortizeRegistration={register(`immigration.${key}.amortize_over_months`, { valueAsNumber: true })}
-      allocation={allocationFor(key)}
-    />
+    <ImmigrationBlock key={key} label={IMMIGRATION_FIELD_LABELS[key]} {...feeFields(key)} />
   );
 
   return (
@@ -874,14 +893,28 @@ export function CalculatorForm({
             </p>
           ) : null}
 
-          {applicableImmigration.additionalH4s ? (
-          <div className="space-y-3">
-            <Field label="Number of children on H-4" hint="Use the per-child fee for these children. Add individual filings below only for additional costs.">
-              <Input type="number" min="0" step="1" {...register("h4_children", { valueAsNumber: true })} />
-            </Field>
+          {h4 && (
+            <YesNo label={h4.label} value={h4Enabled}
+              onChange={(value) => setValue(h4.enabled, value)} />
+          )}
+          {h4 && h4Enabled ? (
+          <div key={visaType} className="space-y-3">
+            {feeBlock(h4.filing)}
+            <fieldset className="min-w-0 space-y-2 rounded-md border border-line p-3">
+              <legend className="px-1 text-sm font-semibold">H-4 dependents</legend>
+              <ImmigrationFields {...feeFields(h4.attorney)} amountLabel="H-4 Attorney Fees ($)">
+                <Field label="Number of children on H-4">
+                  <Input type="number" aria-label="Number of children on H-4" min="0" step="1"
+                    {...register(h4.children, { valueAsNumber: true })} />
+                </Field>
+              </ImmigrationFields>
+              <p className="text-xs text-muted">
+                Enter the total attorney fee for all H-4 dependents. Only the per-child fee is multiplied by the child count.
+              </p>
+            </fieldset>
             {children > 0 && feeBlock("h4_per_child")}
-            {children > 0 && !immigration.h4_per_child.amount && (
-              <p className="text-xs text-negative">No per-child fee is included yet.</p>
+            {children > 0 && (
+              <p className="text-xs text-muted">Add individual filings below only for costs not already included.</p>
             )}
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm font-medium text-foreground">
@@ -973,6 +1006,7 @@ export function CalculatorForm({
                 </div>
               );
             })}
+            {h4.ead.map(feeBlock)}
           </div>
           ) : null}
           {SPONSORSHIP_STATUSES.includes(visaType) && (
@@ -1024,7 +1058,7 @@ export function CalculatorForm({
         <CardHeader>
           <CardTitle>Employment expenses</CardTitle>
           <CardDescription>
-            Defaults match the Excel example (workers comp $0.35/hr, admin $0.50/hr)
+            Use Configure in the results to switch company sizes or edit rates here.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1064,7 +1098,7 @@ export function CalculatorForm({
             <Field label="Administration ($/hr)">
               <Input
                 type="number"
-                step="0.01"
+                step="0.001"
                 min="0"
                 {...register("admin_per_hour", { valueAsNumber: true })}
               />
@@ -1422,12 +1456,16 @@ interface ImmigrationAllocation {
 }
 
 function ImmigrationFields({
+  children,
+  amountLabel = "Amount ($)",
   frequency,
   amountRegistration,
   frequencyRegistration,
   amortizeRegistration,
   allocation,
 }: {
+  children?: React.ReactNode;
+  amountLabel?: string;
   frequency: Frequency | undefined;
   amountRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
   frequencyRegistration: ReturnType<UseFormRegister<CalculatorFormValues>>;
@@ -1436,8 +1474,9 @@ function ImmigrationFields({
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <Field label="Amount ($)">
-        <Input type="number" step="0.01" min="0" {...amountRegistration} />
+      {children}
+      <Field label={amountLabel}>
+        <Input type="number" aria-label={amountLabel} step="0.01" min="0" {...amountRegistration} />
       </Field>
       <Field label="Paid By">
         {allocation ? (
